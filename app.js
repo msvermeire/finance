@@ -251,7 +251,10 @@ function ficheFacture(id) {
   <div class="liste" style="margin-bottom:14px"><div class="l"><span>Hors TVA</span><span class="n">${euros(f.ttc - f.tva)}</span></div><div class="l"><span>TVA<small>${MOTS_TVA[f.etatTva]}</small></span><span class="n">${euros(f.tva)}</span></div></div>
   <p><a class="lien" style="padding:0" target="_blank" rel="noopener" href="https://drive.google.com/file/d/${encodeURIComponent(f.id)}/view">Voir la facture</a></p>
   ${f.copie ? '' : `${f.sens === 'vente' ? menu('Type', 'type', etat.types, f.type) : menu('Poste', 'poste', etat.postes, f.poste) + `<label class="coche"><input type="checkbox" name="tous"><span>Même poste pour tout « ${h(f.qui)} »</span></label>`}
-  <label>TVA de la facture (€)<input name="tva" inputmode="decimal" value="${champ(Math.abs(f.tva))}"></label>
+  ${f.indique && Math.abs(f.indique - Math.abs(f.ttc)) > 0.004 ? `<p><button type="button" class="s w" data-remplir="${champ(f.indique)}">Mettre ${euros(f.indique)}, le total lu dans la facture</button></p>` : ''}
+  <div class="duo"><label>Total, TVA comprise (€)<input name="ttc" inputmode="decimal" value="${champ(Math.abs(f.ttc))}"></label><label>dont TVA (€)<input name="tva" inputmode="decimal" value="${champ(Math.abs(f.tva))}"></label></div>
+  <label>Date de la facture<input type="date" name="date" value="${h(f.date || '')}"></label>
+  ${f.ttcNom !== undefined && Math.abs(f.ttcNom - Math.abs(f.ttc)) > 0.004 ? `<p class="info">Total corrigé : le nom du fichier dit ${euros(f.ttcNom)}.</p>` : ''}
   <button type="button" class="p w" data-corriger="${h(f.id)}">${f.aVerifier.length ? 'C\'est vérifié' : 'Enregistrer'}</button><p class="astuce">Le fichier du Drive ne change pas.</p>`}`);
 }
 function ficheDepense(id) {
@@ -326,7 +329,9 @@ document.addEventListener('click', e => {
   else if (d.regulier) ficheRegulier(d.regulier);
   else if ('ajouter' in d) ficheAjout();
   else if ('enveloppe' in d) ficheEnveloppe();
-  else if (d.corriger) { const c = champs(); agir('corriger', { id: d.corriger, poste: c.poste, type: c.type, tva: c.tva, tous: 'tous' in c }, 'Enregistré'); }
+  else if (d.corriger) { const c = champs(); const i = n => fiche.querySelector(`[name=${n}]`), neuf = i('ttc').value !== i('ttc').defaultValue;
+    agir('corriger', { id: d.corriger, poste: c.poste, type: c.type, ttc: c.ttc, date: c.date || undefined, tva: neuf && !i('tva').dataset.main ? undefined : c.tva, tous: 'tous' in c }, 'Enregistré'); }
+  else if (d.remplir) { const i = fiche.querySelector('[name=ttc]'); i.value = d.remplir; i.dispatchEvent(new Event('input', { bubbles: true })); b.closest('p').remove(); }
   else if ('noter' in d) { const c = champs(); if (!c.montant) return informer('Indique un montant.'); if (!c.poste) return informer('Choisis un poste.'); agir('noterDepense', Object.assign({ id: d.noter, jeton: d.jeton }, c), 'Dépense enregistrée'); }
   else if (d.oter) agir('effacerDepense', { id: d.oter }, 'Dépense effacée');
   else if (d.modifier) { const c = champs(); if (c.depuis === 'debut') delete c.depuis; if (d.mois) c.mois = d.mois; agir('modifierRegulier', Object.assign({ id: d.modifier }, c), 'Enregistré'); }
@@ -340,6 +345,11 @@ document.addEventListener('click', e => {
 document.addEventListener('input', e => {
   const t = e.target;
   if (t.id === 'pin') { const v = t.value = t.value.replace(/\D/g, ''); if (v.length === 4) saisirCode(v); }
+  else if (t.name === 'tva' && t.form && t.form.ttc) t.dataset.main = 1;
+  else if (t.name === 'ttc') { // la TVA suit le nouveau total, sauf si elle a été tapée à la main
+    const v = t.form.tva, x = s => +String(s).replace(/\s/g, '').replace(',', '.') || 0;
+    if (!v.dataset.main && x(t.defaultValue)) v.value = champ(x(t.value) * x(v.defaultValue) / x(t.defaultValue));
+  }
   else if (t.id === 'filtrer') { filtre = t.value; $('#couts').innerHTML = listeCouts(); }
   else if (t.id === 'chercher') { recherche = t.value; limite = 40; $('#lignes').innerHTML = lignesFactures(); }
 });
