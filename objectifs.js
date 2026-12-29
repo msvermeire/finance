@@ -1,5 +1,5 @@
 'use strict';
-// Chargé après app.js : remplace vueEquipe et ficheObjectifs pour traduire les objectifs en ventes et en biens à rentrer.
+// Chargé après app.js : remplace vueEquipe, ficheObjectifs et ficheAffaire pour traduire les objectifs en ventes et en biens à rentrer.
 /* Objectifs traduits en ventes : un agent touche IN + OUT sur ses moitiés d'apport ; 80 % des biens rentrés se vendent (Martin, 29/12/2026) */
 const TAUX_VENDU = 0.8, REVENU_MIN = 50000, REVENU_MAX = 100000;
 const honoMoyen = () => { const x = etat.affaires.filter(v => v.hono > 0 && v.statut !== 'annule'); return x.length ? x.reduce((t, v) => t + v.hono, 0) / x.length : 10000; };
@@ -41,3 +41,31 @@ function ficheObjectifs() {
   ouvrir('Objectifs ' + anEquipe, `<p class="info" style="margin-top:0">Honoraires hors TVA à apporter dans l'année. Laisse vide ce qui n'est pas encore décidé ensemble. ${bornesAgent()}</p>${champB('agence', 'Agence', (etat.objectifs || {})[anEquipe])}${etat.equipe.agents.filter(a => !a.parti).map(a => champB('g_' + h(a.id), a.nom, o[a.id])).join('')}${champB('g_martin', PAS_COMPTE, o.martin)}<p class="info" id="totalobj"></p><button type="button" class="p w" data-garderobjectifs>Enregistrer</button>`);
   totalObjectifs();
 }
+function ficheAffaire(id, prop) {
+  const t = etat.equipe.taux; let v = id ? etat.affaires.find(x => x.id === id) : { bien: '', statut: 'offre', prix: 0, hono: 0, acte: '', inQui: '', origine: 'agent', inPct: t.inAgent, outQui: '', outPct: t.out, note: '', credit: '', creditDate: '' }; if (!v) return;
+  if (prop) v = depuisDrive(prop, v);
+  ouvrir(id || prop ? v.bien : 'Nouvelle vente', `${prop ? `<p class="bloc">${NOUVEAU[prop.type]}${prop.date ? ' du ' + jour(prop.date) : ''}, trouvé dans le Drive. Vérifie, complète, puis enregistre.</p><input type="hidden" name="docDate" value="${h(prop.date || '')}"><input type="hidden" name="dossier" value="${h(prop.dossier || '')}">` : ''}${manque(v).length ? `<p class="alerte">À préciser : ${manque(v).join(', ')}.</p>` : ''}<label>Bien<input name="bien" value="${h(v.bien)}" maxlength="60" autocomplete="off" placeholder="Rue et numéro"></label>
+  ${choisir('Où en est la vente', 'statut', STATUTS, v.statut)}
+  <label>Prix de vente (€)<input name="prix" inputmode="decimal" value="${v.prix ? virgule(v.prix) : ''}"></label><div class="duo"><label>Honoraires (% du prix)<input id="honopct" inputmode="decimal" value="${virgule(v.prix && v.hono ? Math.round(v.hono / v.prix * 10000) / 100 : t.hono)}"></label><label>Honoraires HTVA (€)<input name="hono" inputmode="decimal" value="${v.hono ? virgule(v.hono) : ''}" ${id && !prop ? 'data-main="1"' : ''}></label></div>
+  ${id ? '' : `<p class="info" style="margin-top:0">Proposé : ${pc(t.hono)} du prix, minimum ${rond(t.mini)}. À vérifier dans la convention.</p>`}
+  <label>Date de l'acte, prévue ou signée<input type="date" name="acte" value="${h(v.acte)}"></label>
+  <div class="duo">${choisir('Condition de crédit', 'credit', [['', 'À préciser'], ['non', 'Non'], ['oui', 'Oui, en attente'], ['ok', 'Crédit accordé']], v.credit || '')}<label data-credit>Jusqu'au<input type="date" name="creditDate" value="${h(v.creditDate || '')}"></label></div>
+  <h2>Bien rentré (IN)</h2>${choisir('Par qui', 'inQui', quiChoix(v.inQui), v.inQui)}
+  <div class="duo" data-part="in">${choisir('Le bien vient', 'origine', [['agent', 'de l\'agent'], ['agence', 'de l\'agence']], v.origine || 'agent')}<label>Sa part (%)<input name="inPct" inputmode="decimal" value="${virgule(v.inQui && v.inQui !== 'martin' ? v.inPct : t[v.origine === 'agence' ? 'inAgence' : 'inAgent'])}"></label></div>
+  <h2>Acquéreur trouvé (OUT)</h2>${choisir('Par qui', 'outQui', quiChoix(v.outQui), v.outQui)}
+  <div data-part="out"><label>Sa part (%)<input name="outPct" inputmode="decimal" value="${virgule(v.outQui && v.outQui !== 'martin' ? v.outPct : t.out)}"></label></div>
+  <div class="liste" id="calcul" style="margin:0 0 14px"></div>
+  ${v.factureId ? `<p><button type="button" class="s w" data-facture="${h(v.factureId)}">Facture ${h(v.factureNum)}</button></p>` : `<label class="coche"><input type="checkbox" name="facture" ${v.facture ? 'checked' : ''}><span>La facture au client est faite<small style="display:block">Se coche seule quand la facture arrive dans le Drive</small></span></label>`}
+  <label>Remarque<input name="note" value="${h(v.note)}" maxlength="200" autocomplete="off"></label>
+  <button type="button" class="p w" data-garderaffaire="${h(id || '')}" data-jeton="${id ? '' : Date.now().toString(36) + Math.random().toString(36).slice(2, 6)}">Enregistrer</button>${prop ? effacer('ignorer', prop.id, 'Ignorer cette proposition') : id ? effacer('oteraffaire', id, 'Supprimer cette vente') : ''}`);
+  calculAffaire();
+}
+
+// Pourcentage des honoraires : tapé, il fixe les honoraires ; sinon il suit le prix et les honoraires (Martin, 29/12/2026)
+document.addEventListener('input', e => {
+  const t = e.target, g = t.form, p = $('#honopct'); if (!g || !p || !$('#calcul') || !g.hono || !g.prix) return;
+  const prix = nombre(g.prix.value);
+  if (t === p) { p.dataset.main = 1; g.hono.dataset.main = 1; if (prix) g.hono.value = virgule(cent(prix * nombre(p.value) / 100)); calculAffaire(); }
+  else if (t.name === 'prix' && p.dataset.main) { g.hono.value = prix ? virgule(cent(prix * nombre(p.value) / 100)) : ''; calculAffaire(); }
+  else if (t.name === 'prix' || t.name === 'hono') { const x = nombre(g.hono.value); if (prix && x) p.value = virgule(Math.round(x / prix * 10000) / 100); }
+});
