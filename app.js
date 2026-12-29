@@ -4,7 +4,7 @@ const MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 
 const TITRES = { budget: 'Budget', couts: 'Coûts', ventes: "Chiffre d'affaires", factures: 'Factures' }, CLE = 'finance_synectics_cle', NOM = 'Finance Synectics';
 const range = { lire: c => { try { return localStorage.getItem(c); } catch (e) { return null; } }, ecrire: (c, v) => { try { localStorage.setItem(c, v); } catch (e) {} } };
 let code = null, cache = 0, cle = null, etat = null, onglet = 'budget', occupe = false;
-let mBudget = null, parMois = true, date = null, coutPar = 'poste', filtre = '', ht = true, recherche = '', aVoir = false, limite = 40;
+let mBudget = null, parMois = true, date = null, coutPar = 'poste', filtre = '', ht = true, recherche = '', aVoir = false, limite = 40, sensVu = '';
 
 const h = t => String(t == null ? '' : t).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 const espace = t => t.replace(/[\u202f\u00a0.](?=\d{3})/g, '\u00a0');
@@ -204,7 +204,7 @@ const MOTS_TVA = { lue: 'Lue dans la facture', main: 'Corrigée à la main', hab
 function lignesFactures() {
   const q = simple(recherche), tout = etat.factures.map(f => ({ f, date: f.date, t: f.qui + ' ' + f.detail + ' ' + (f.num || '') + ' ' + (f.poste || f.type) + ' ' + euros(Math.abs(f.ttc)) }))
     .concat(etat.depenses.map(d => ({ d, date: d.date, t: d.lieu + ' ' + d.poste + ' ' + d.note + ' ' + euros(d.montant) })));
-  const l = tout.filter(x => simple(x.t).replace(/\u00a0/g, ' ').includes(q) && (!aVoir || (x.f && x.f.aVerifier.length))).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  const l = tout.filter(x => (!sensVu || (x.f ? x.f.sens : 'achat') === sensVu) && simple(x.t).replace(/\u00a0/g, ' ').includes(q) && (!aVoir || (x.f && x.f.aVerifier.length))).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   return (l.length ? '<div class="liste">' + l.slice(0, limite).map(({ f, d }) => f ? `<button class="l ${f.copie ? 'fait' : ''}" data-facture="${h(f.id)}"><span>${h(f.qui)}<small>${jour(f.date)}, ${f.sens === 'vente' ? 'client' : h(f.poste)}${f.credit ? ', note de crédit' : ''}</small>${f.copie ? '<small class="u">En double, pas comptée</small>' : f.aVerifier.length ? `<small class="u">${h(maj(f.aVerifier.join(', ')))}</small>` : ''}</span><span class="n">${euros(f.ttc)}</span></button>`
     : `<button class="l" data-depense="${h(d.id)}"><span>${h(d.lieu || d.poste)}<small>${jour(d.date)}, dépense notée${doublon(d) ? '' : d.note ? ', ' + h(d.note) : ''}</small>${doublon(d) ? '<small class="u">Peut-être aussi en facture</small>' : ''}</span><span class="n">${euros(d.montant)}</span></button>`).join('') + '</div>' : '<p class="vide">Rien trouvé.</p>')
     + (l.length > limite ? '<p><button class="s w" data-plus>Voir les suivantes</button></p>' : '');
@@ -212,10 +212,11 @@ function lignesFactures() {
 // Une dépense notée avec « + » dont la facture est arrivée ensuite : même montant, à 10 jours près
 const doublon = d => etat.factures.find(f => f.sens === 'achat' && !f.credit && !f.copie && f.date && Math.abs(f.ttc - d.montant) < 0.005 && Math.abs(Date.parse(f.date) - Date.parse(d.date)) <= 864e6);
 function vueFactures() {
-  const der = s => (etat.factures.find(f => f.sens === s && f.date) || {}).date, n = etat.factures.filter(f => f.aVerifier.length).length; if (!n) aVoir = false;
+  const der = s => (etat.factures.find(f => f.sens === s && f.date) || {}).date, n = etat.factures.filter(f => f.aVerifier.length && (!sensVu || f.sens === sensVu)).length; if (!n) aVoir = false;
   return `<div class="duoch" style="margin-top:12px"><div><span>Dernier fournisseur</span><b>${jour(der('achat'))}</b></div><div><span>Dernier client</span><b>${jour(der('vente'))}</b></div></div>
   ${etat.aLire ? `<p class="info">Lecture de la TVA en cours : encore ${etat.aLire} facture${etat.aLire > 1 ? 's' : ''}. En attendant, leur TVA est provisoire.</p>` : ''}
-  ${n ? `<div class="bascule">${bouton('avoir', '', 'Toutes', !aVoir)}${bouton('avoir', '1', 'À vérifier (' + n + ')', aVoir)}</div>` : ''}
+  <div class="bascule">${bouton('sens', '', 'Tout', !sensVu)}${bouton('sens', 'achat', 'Fournisseurs', sensVu === 'achat')}${bouton('sens', 'vente', 'Clients', sensVu === 'vente')}</div>
+  ${n ? `<div class="bascule petit">${bouton('avoir', '', 'Toutes', !aVoir)}${bouton('avoir', '1', 'À vérifier (' + n + ')', aVoir)}</div>` : ''}
   <input type="search" id="chercher" placeholder="Chercher un nom, un numéro, un montant…" aria-label="Chercher dans les factures" value="${h(recherche)}" style="margin:0 0 14px"><div id="lignes">${lignesFactures()}</div>`;
 }
 
@@ -331,6 +332,7 @@ document.addEventListener('click', e => {
   else if (d.cout) ficheAnnee(d.cout, couts(ht).filter(x => x[coutPar] === d.cout), date.slice(0, 4), parMois && date);
   else if (d.type) ficheAnnee(d.type, ventes(ht).filter(x => x.type === d.type), date.slice(0, 4), parMois && date);
   else if (d.detail) ficheAnnee(d.detail, couts(true).filter(x => x.poste === d.detail && !x.fixe), mBudget.slice(0, 4), mBudget);
+  else if ('sens' in d) { sensVu = d.sens; limite = 40; dessiner(); }
   else if ('avoir' in d) { aVoir = !!d.avoir; limite = 40; dessiner(); }
   else if ('plus' in d) { limite += 40; $('#lignes').innerHTML = lignesFactures(); }
   else if (d.facture) ficheFacture(d.facture);
