@@ -1,7 +1,7 @@
 'use strict';
 const $ = s => document.querySelector(s), vue = $('#vue'), fiche = $('#fiche');
 const MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
-const TITRES = { budget: 'Budget', couts: 'Coûts', ventes: "Chiffre d'affaires", factures: 'Factures' }, CLE = 'finance_synectics_cle', NOM = 'Finance Synectics';
+const TITRES = { budget: 'Budget', couts: 'Coûts', ventes: "Chiffre d'affaires", factures: 'Factures', equipe: 'Équipe' }, CLE = 'finance_synectics_cle', NOM = 'Finance Synectics';
 const range = { lire: c => { try { return localStorage.getItem(c); } catch (e) { return null; } }, ecrire: (c, v) => { try { localStorage.setItem(c, v); } catch (e) {} } };
 let code = null, cache = 0, cle = null, etat = null, onglet = 'budget', occupe = false;
 let mBudget = null, parMois = true, date = null, coutPar = 'poste', filtre = '', ht = true, recherche = '', aVoir = false, limite = 40, sensVu = '';
@@ -92,7 +92,8 @@ function dessiner() {
   $('#titre').textContent = TITRES[onglet]; $('nav').hidden = $('#actualiser').hidden = false; $('#reglages').hidden = !etat;
   document.querySelectorAll('nav [data-o]').forEach(b => b.setAttribute('aria-selected', b.dataset.o === onglet));
   if (!etat) { vue.innerHTML = '<p class="vide">Chargement des comptes…</p>'; return; }
-  vue.innerHTML = { budget: vueBudget, couts: vueCouts, ventes: vueVentes, factures: vueFactures }[onglet]();
+  vue.innerHTML = { budget: vueBudget, couts: vueCouts, ventes: vueVentes, factures: vueFactures, equipe: vueEquipe }[onglet]();
+  vue.classList.toggle('large', onglet === 'equipe');
 }
 const bouton = (c, v, t, a) => `<button data-${c}="${v}" aria-pressed="${a}">${t}</button>`;
 const jauge = (p, trop) => `<span class="jauge"><i class="${trop ? 'trop' : ''}" style="width:${Math.max(0, Math.min(100, p))}%"></i></span>`;
@@ -220,6 +221,94 @@ function vueFactures() {
   <input type="search" id="chercher" placeholder="Chercher un nom, un numéro, un montant…" aria-label="Chercher dans les factures" value="${h(recherche)}" style="margin:0 0 14px"><div id="lignes">${lignesFactures()}</div>`;
 }
 
+/* Équipe : ventes en cours, commissions à venir, objectifs. Noms, biens et taux viennent du moteur. */
+const STATUTS = [['offre', 'Sous offre'], ['compromis', 'Compromis signé'], ['acte', 'Acte signé'], ['fini', 'Terminée, commissions payées'], ['annule', 'Annulée']], PAS_COMPTE = 'Martin';
+let anEquipe = null;
+const enCours = v => v.statut !== 'fini' && v.statut !== 'annule';
+const nomAgent = id => id === 'martin' ? PAS_COMPTE : (etat.equipe.agents.find(a => a.id === id) || {}).nom || 'Pas encore connu';
+const prenom = id => nomAgent(id).split(' ')[0];
+const cent = v => Math.round(v * 100) / 100, pc = v => String(v).replace('.', ',') + '\u00a0%';
+// Ce qui revient à chacun sur une vente
+const partsDe = v => [['in', v.inQui, v.inPct], ['out', v.outQui, v.outPct]].filter(x => x[1] && x[1] !== 'martin' && x[2]).map(x => ({ role: x[0], qui: x[1], pct: x[2], montant: cent(v.hono * x[2] / 100), v }));
+// Pour les objectifs : les honoraires se partagent en deux moitiés, bien rentré et acquéreur trouvé
+const apport = (v, id) => (v.inQui === id ? v.hono / 2 : 0) + (v.outQui === id ? v.hono / 2 : 0);
+const anProche = () => moisPlus(moisCourant(), 3).slice(0, 4), anVente = v => v.acte ? v.acte.slice(0, 4) : anProche(); // sans date d'acte : environ trois mois
+const retard = v => v.acte && v.acte < etat.aujourdhui && (v.statut === 'offre' || v.statut === 'compromis');
+const quiFait = v => v.inQui === v.outQui && v.inQui ? `${prenom(v.inQui)}, bien et acquéreur` : `Bien : ${v.inQui ? prenom(v.inQui) : '?'}, acquéreur : ${v.outQui ? prenom(v.outQui) : '?'}`;
+const ligneAffaire = v => `<button type="button" class="l" data-affaire="${h(v.id)}"><span>${h(v.bien)}<small>${STATUTS.find(x => x[0] === v.statut)[1]}${v.acte ? ', acte ' + (v.statut === 'offre' || v.statut === 'compromis' ? 'prévu ' : '') + 'le ' + jour(v.acte) : enCours(v) ? ', date d\'acte à fixer' : ''}</small><small>${h(quiFait(v))}</small>${retard(v) ? '<small class="u">Date d\'acte dépassée</small>' : ''}</span><span class="n" style="text-align:right">${euros(v.hono)}<small style="font-weight:400">dont ${euros(partsDe(v).reduce((t, x) => t + x.montant, 0))}</small></span></button>`;
+const parDate = (a, b) => (a.acte || '9').localeCompare(b.acte || '9');
+function vueEquipe() {
+  if (!etat.equipe) return '<p class="vide">L\'équipe arrive avec la prochaine mise à jour.</p>';
+  if (!anEquipe) anEquipe = anProche();
+  const e = etat.equipe, l = etat.affaires.slice().sort(parDate), cours = l.filter(enCours), parts = cours.flatMap(partsDe), total = somme(parts), hono = cours.reduce((t, v) => t + v.hono, 0);
+  const mois = grouper(parts, x => x.v.acte ? x.v.acte.slice(0, 7) : '9').sort((a, b) => a[0].localeCompare(b[0]));
+  const but = (etat.objectifs || {})[anEquipe] || 0, o = (e.objectifs || {})[anEquipe] || {}, an = l.filter(v => v.statut !== 'annule' && anVente(v) === anEquipe);
+  const fait = somme(ventes(true).filter(x => x.date.startsWith(anEquipe))), venir = an.filter(v => !v.facture && enCours(v)).reduce((t, v) => t + v.hono, 0);
+  const gens = e.agents.filter(a => !a.parti || parts.some(x => x.qui === a.id)), fixes = Object.values(o).reduce((a, b) => a + b, 0);
+  const ligneBut = (id, nom) => { const a = an.reduce((t, v) => t + apport(v, id), 0), b = o[id]; return `<button class="l" data-objectifs><span class="env" style="flex:1"><span><span>${h(nom)}</span><span class="n">${b ? euros(b) : 'à fixer'}</span></span>${b ? jauge(a / b * 100) : ''}<small>${euros(a)} avec les ventes en cours et conclues</small></span></button>`; };
+  return `<div class="cols"><section><div class="somme"><b class="n">${euros(total)}</b><span>de commissions à venir pour l'équipe, hors TVA</span></div>
+  <div class="duoch"><div><span>Honoraires en cours</span><b class="n">${euros(hono)}</b></div><div><span>Reste à l'agence</span><b class="n">${euros(hono - total)}</b></div></div>
+  <h2>Collaborateurs</h2><div class="liste">${gens.map(a => { const x = parts.filter(y => y.qui === a.id); return `<button class="l" data-agent="${h(a.id)}"><span>${h(a.nom)}<small>${x.length ? new Set(x.map(y => y.v.id)).size + (new Set(x.map(y => y.v.id)).size > 1 ? ' ventes en cours' : ' vente en cours') : 'Rien en cours'}</small></span><span class="n">${euros(somme(x))}</span></button>`; }).join('') || '<p class="vide">Personne pour l\'instant.</p>'}</div>
+  ${mois.length ? `<h2>Quand les payer</h2><div class="liste">${mois.map(([m, v]) => `<div class="l"><span>${m === '9' ? 'Date d\'acte à fixer' : maj(nomMois(m))}</span><span class="n">${euros(v)}</span></div>`).join('')}</div><p class="info">D'après la date d'acte. La commission est due quand l'agence a été payée.</p>` : ''}</section>
+  <section><h2>Ventes en cours</h2><div class="liste">${cours.map(ligneAffaire).join('') || '<p class="vide">Aucune vente en cours.</p>'}</div><p class="info">Honoraires hors TVA, puis la part des collaborateurs.</p>
+  <p><button class="p w" data-affaire="">Ajouter une vente</button></p>
+  ${l.length > cours.length ? `<h2>Terminées et annulées</h2><div class="liste">${l.filter(v => !enCours(v)).reverse().map(ligneAffaire).join('')}</div>` : ''}</section>
+  <section><div class="mois" style="margin-top:18px"><button data-anequipe="-1" ${+anEquipe > 2026 ? '' : 'disabled'} aria-label="Année précédente">‹</button><b>Objectifs ${anEquipe}</b><button data-anequipe="1" ${+anEquipe < +anCourant() + 2 ? '' : 'disabled'} aria-label="Année suivante">›</button></div>
+  <div class="liste"><button class="l" data-objectifs><span class="env" style="flex:1"><span><span>Agence</span><span class="n">${but ? euros(but) : 'à fixer'}</span></span>${but ? jauge((fait + venir) / but * 100) : ''}<small>${euros(fait)} facturés, ${euros(venir)} en cours${but ? fait + venir < but ? ', à trouver : ' + euros(but - fait - venir) : ', objectif atteint' : ''}</small></span></button>
+  ${gens.filter(a => !a.parti).map(a => ligneBut(a.id, a.nom)).join('')}${ligneBut('martin', PAS_COMPTE)}</div>
+  <p class="info">${but && fixes ? (Math.abs(but - fixes) < 0.5 ? 'Les objectifs de chacun font le total de l\'agence.' : `Objectifs de chacun : ${euros(fixes)}, soit ${euros(Math.abs(but - fixes))} de ${fixes < but ? 'moins' : 'plus'} que l'agence.`) + ' ' : ''}Honoraires hors TVA. Chaque vente compte pour moitié à celui qui a rentré le bien, pour moitié à celui qui a trouvé l'acquéreur.</p>
+  <p><button class="s w" data-objectifs>Fixer les objectifs</button></p><p><button class="s w" data-reglequipe>Collaborateurs et pourcentages</button></p></section></div>`;
+}
+const quiChoix = v => [['', 'Pas encore connu'], ['martin', PAS_COMPTE + ' (pas compté)']].concat(etat.equipe.agents.filter(a => !a.parti || a.id === v).map(a => [a.id, a.nom]));
+const choisir = (t, n, l, v) => `<label>${t}<select name="${n}">${l.map(([c, y]) => `<option value="${h(c)}" ${c === v ? 'selected' : ''}>${h(y)}</option>`).join('')}</select></label>`;
+const nombre = s => +String(s).replace(/[\s€%]/g, '').replace(',', '.') || 0, virgule = v => String(v).replace('.', ',');
+function ficheAffaire(id) {
+  const t = etat.equipe.taux, v = id ? etat.affaires.find(x => x.id === id) : { bien: '', statut: 'offre', prix: 0, hono: 0, acte: '', inQui: '', origine: 'agence', inPct: t.inAgence, outQui: '', outPct: t.out, note: '' }; if (!v) return;
+  ouvrir(id ? v.bien : 'Nouvelle vente', `<label>Bien<input name="bien" value="${h(v.bien)}" maxlength="60" autocomplete="off" placeholder="Rue et numéro"></label>
+  ${choisir('Où en est la vente', 'statut', STATUTS, v.statut)}
+  <div class="duo"><label>Prix de vente (€)<input name="prix" inputmode="decimal" value="${v.prix ? virgule(v.prix) : ''}"></label><label>Honoraires HTVA (€)<input name="hono" inputmode="decimal" value="${v.hono ? virgule(v.hono) : ''}" ${id ? 'data-main="1"' : ''}></label></div>
+  ${id ? '' : `<p class="info" style="margin-top:0">Proposé : ${pc(t.hono)} du prix, minimum ${rond(t.mini)}. À vérifier dans la convention.</p>`}
+  <label>Date de l'acte, prévue ou signée<input type="date" name="acte" value="${h(v.acte)}"></label>
+  <h2>Bien rentré (IN)</h2>${choisir('Par qui', 'inQui', quiChoix(v.inQui), v.inQui)}
+  <div class="duo" data-part="in">${choisir('Le bien vient', 'origine', [['agence', 'de l\'agence'], ['agent', 'de l\'agent']], v.origine)}<label>Sa part (%)<input name="inPct" inputmode="decimal" value="${virgule(v.inQui && v.inQui !== 'martin' ? v.inPct : t[v.origine === 'agent' ? 'inAgent' : 'inAgence'])}"></label></div>
+  <h2>Acquéreur trouvé (OUT)</h2>${choisir('Par qui', 'outQui', quiChoix(v.outQui), v.outQui)}
+  <div data-part="out"><label>Sa part (%)<input name="outPct" inputmode="decimal" value="${virgule(v.outQui && v.outQui !== 'martin' ? v.outPct : t.out)}"></label></div>
+  <div class="liste" id="calcul" style="margin:0 0 14px"></div>
+  <label class="coche"><input type="checkbox" name="facture" ${v.facture ? 'checked' : ''}><span>La facture au client est faite</span></label>
+  <label>Remarque<input name="note" value="${h(v.note)}" maxlength="200" autocomplete="off"></label>
+  <button type="button" class="p w" data-garderaffaire="${h(id || '')}" data-jeton="${id ? '' : Date.now().toString(36) + Math.random().toString(36).slice(2, 6)}">Enregistrer</button>${id ? effacer('oteraffaire', id, 'Supprimer cette vente') : ''}`);
+  calculAffaire();
+}
+function calculAffaire() {
+  const f = fiche.querySelector('form'), v = { hono: nombre(f.hono.value), inQui: f.inQui.value, inPct: nombre(f.inPct.value), outQui: f.outQui.value, outPct: nombre(f.outPct.value) }, p = partsDe(v);
+  ['in', 'out'].forEach(r => { fiche.querySelector(`[data-part=${r}]`).hidden = !v[r + 'Qui'] || v[r + 'Qui'] === 'martin'; });
+  $('#calcul').innerHTML = p.map(x => `<div class="l"><span>${h(nomAgent(x.qui))}<small>${x.role === 'in' ? 'Bien rentré' : 'Acquéreur trouvé'}, ${pc(x.pct)}</small></span><span class="n">${euros(x.montant)}</span></div>`).join('') + `<div class="l"><span>Reste à l'agence</span><span class="n">${euros(v.hono - somme(p))}</span></div>`;
+}
+function ficheAgent(id) {
+  const l = etat.affaires.filter(v => v.statut !== 'annule').sort(parDate).flatMap(partsDe).filter(x => x.qui === id), nom = nomAgent(id), cours = l.filter(x => enCours(x.v)), an = anCourant();
+  const f = couts(true).filter(x => x.f && x.poste === COMMISSIONS && x.qui === nom && x.date.startsWith(an)).sort((a, b) => b.date.localeCompare(a.date));
+  const lignes = x => x.map(y => `<button type="button" class="l" data-affaire="${h(y.v.id)}"><span>${h(y.v.bien)}<small>${y.role === 'in' ? 'Bien rentré' : 'Acquéreur trouvé'}, ${pc(y.pct)} de ${euros(y.v.hono)}</small><small>${y.v.acte ? 'Acte : ' + jour(y.v.acte) : 'Date d\'acte à fixer'}</small></span><span class="n">${euros(y.montant)}</span></button>`).join('');
+  ouvrir(nom, `<div class="somme"><b class="n">${euros(somme(cours))}</b><span>de commissions à venir, hors TVA</span></div><div class="liste">${lignes(cours) || '<p class="vide">Rien en cours.</p>'}</div>
+  ${l.length > cours.length ? `<h2>Commissions payées</h2><div class="liste">${lignes(l.filter(x => !enCours(x.v)))}</div>` : ''}
+  <h2>Ses factures de ${an} : ${euros(somme(f))} hors TVA</h2><div class="liste">${f.map(x => ligneMontant(x, x.detail || x.qui, jour(x.date))).join('') || '<p class="vide">Aucune facture cette année.</p>'}</div>`);
+}
+function ficheObjectifs() {
+  const o = (etat.equipe.objectifs || {})[anEquipe] || {}, champB = (n, t, v) => `<label>${h(t)} (€)<input name="${n}" inputmode="decimal" value="${v ? virgule(v) : ''}" placeholder="À fixer"></label>`;
+  ouvrir('Objectifs ' + anEquipe, `<p class="info" style="margin-top:0">Honoraires hors TVA à apporter dans l'année. Laisse vide ce qui n'est pas encore décidé ensemble.</p>${champB('agence', 'Agence', (etat.objectifs || {})[anEquipe])}${etat.equipe.agents.filter(a => !a.parti).map(a => champB('g_' + h(a.id), a.nom, o[a.id])).join('')}${champB('g_martin', PAS_COMPTE, o.martin)}<p class="info" id="totalobj"></p><button type="button" class="p w" data-garderobjectifs>Enregistrer</button>`);
+  totalObjectifs();
+}
+function totalObjectifs() {
+  const f = [...fiche.querySelectorAll('[name^=g_]')].reduce((t, i) => t + nombre(i.value), 0), a = nombre(fiche.querySelector('[name=agence]').value);
+  $('#totalobj').textContent = `Total de chacun : ${euros(f)}${a ? f < a - 0.5 ? `, encore ${euros(a - f)} à répartir` : f > a + 0.5 ? `, ${euros(f - a)} de plus que l'agence` : ', égal à l\'agence' : ''}.`;
+}
+function ficheReglEquipe() {
+  const t = etat.equipe.taux, c = (n, x, u) => `<label>${x}<input name="${n}" inputmode="decimal" value="${virgule(t[n])}"></label>`;
+  ouvrir('Équipe', `<h2>Pourcentages proposés</h2><p class="info" style="margin-top:0">Pour les prochaines ventes. Celles déjà notées ne changent pas, et tu peux mettre un autre pourcentage dans chaque vente.</p>
+  ${c('inAgence', 'IN, bien venu de l\'agence (%)')}${c('inAgent', 'IN, bien venu de l\'agent (%)')}${c('out', 'OUT, acquéreur trouvé (%)')}<div class="duo">${c('hono', 'Honoraires (% du prix)')}${c('mini', 'Minimum (€)')}</div>
+  <h2>Collaborateurs</h2><p class="info" style="margin-top:0">Efface un nom pour le retirer des choix. Ses ventes restent. Garde le nom écrit comme sur ses factures.</p>${etat.equipe.agents.filter(a => !a.parti).map(a => `<label>Nom<input name="n_${h(a.id)}" value="${h(a.nom)}" maxlength="60" autocomplete="off"></label>`).join('')}<label>Nouveau collaborateur<input name="nouveau" maxlength="60" autocomplete="off" placeholder="Prénom et nom"></label>
+  <button type="button" class="p w" data-gardequipe>Enregistrer</button>`);
+}
+
 function connexion(t) {
   $('#titre').textContent = NOM; $('nav').hidden = $('#actualiser').hidden = $('#reglages').hidden = true;
   vue.innerHTML = `<div class="bloc"><p>${h(t || 'Colle ici ton lien personnel. Tu ne devras le faire qu\'une fois.')}</p><label>Lien personnel<input id="code" autocomplete="off" autocapitalize="off" spellcheck="false"></label><button class="p w" data-connexion>Ouvrir les comptes</button></div>`;
@@ -312,6 +401,7 @@ function ficheReglages() {
 
 /* Gestes */
 const champs = () => Object.fromEntries(new FormData(fiche.querySelector('form')));
+const prefixes = (c, p) => Object.fromEntries(Object.entries(c).filter(x => x[0].startsWith(p)).map(x => [x[0].slice(p.length), x[1]]));
 document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) { if (e.target === fiche) fiche.close(); return; }
   const d = b.dataset; clique = b;
@@ -332,6 +422,15 @@ document.addEventListener('click', e => {
   else if (d.cout) ficheAnnee(d.cout, couts(ht).filter(x => x[coutPar] === d.cout), date.slice(0, 4), parMois && date);
   else if (d.type) ficheAnnee(d.type, ventes(ht).filter(x => x.type === d.type), date.slice(0, 4), parMois && date);
   else if (d.detail) ficheAnnee(d.detail, couts(true).filter(x => x.poste === d.detail && !x.fixe), mBudget.slice(0, 4), mBudget);
+  else if ('affaire' in d) ficheAffaire(d.affaire);
+  else if (d.agent) ficheAgent(d.agent);
+  else if (d.anequipe) { anEquipe = String(+anEquipe + +d.anequipe); dessiner(); }
+  else if ('objectifs' in d) ficheObjectifs();
+  else if ('reglequipe' in d) ficheReglEquipe();
+  else if ('garderaffaire' in d) { const c = champs(); agir('garderAffaire', Object.assign({}, c, { id: d.garderaffaire, jeton: d.jeton, facture: 'facture' in c }), 'Vente enregistrée'); }
+  else if (d.oteraffaire) agir('oterAffaire', { id: d.oteraffaire }, 'Vente supprimée');
+  else if ('garderobjectifs' in d) { const c = champs(); agir('reglerObjectifs', { an: anEquipe, agence: c.agence, gens: prefixes(c, 'g_') }, 'Objectifs enregistrés'); }
+  else if ('gardequipe' in d) { const c = champs(); agir('reglerEquipe', { taux: c, agents: prefixes(c, 'n_'), nouveau: c.nouveau }, 'Enregistré'); }
   else if ('sens' in d) { sensVu = d.sens; limite = 40; dessiner(); }
   else if ('avoir' in d) { aVoir = !!d.avoir; limite = 40; dessiner(); }
   else if ('plus' in d) { limite += 40; $('#lignes').innerHTML = lignesFactures(); }
@@ -361,11 +460,23 @@ document.addEventListener('input', e => {
     const v = t.form.tva, x = s => +String(s).replace(/\s/g, '').replace(',', '.') || 0;
     if (!v.dataset.main && x(t.defaultValue)) v.value = champ(x(t.value) * x(v.defaultValue) / x(t.defaultValue));
   }
+  else if (t.form && $('#calcul')) {
+    if (t.name === 'hono') t.dataset.main = 1;
+    if (t.name === 'prix' && !t.form.hono.dataset.main) { const x = nombre(t.value), y = etat.equipe.taux; t.form.hono.value = x ? virgule(cent(Math.max(x * y.hono / 100, y.mini))) : ''; }
+    calculAffaire();
+  }
+  else if (t.form && $('#totalobj')) totalObjectifs();
   else if (t.id === 'filtrer') { filtre = t.value; $('#couts').innerHTML = listeCouts(); }
   else if (t.id === 'chercher') { recherche = t.value; limite = 40; $('#lignes').innerHTML = lignesFactures(); }
 });
 document.addEventListener('change', e => {
   if (e.target.id === 'martin') { avecMartin = e.target.checked; range.ecrire('finance_synectics_martin', avecMartin ? 'oui' : 'non'); dessiner(); $('#martin').focus({ preventScroll: true }); return; }
+  if ($('#calcul') && e.target.form) { // autre personne ou autre origine : le pourcentage habituel revient, encore modifiable
+    const g = e.target.form, y = etat.equipe.taux;
+    if (e.target.name === 'inQui' || e.target.name === 'origine') g.inPct.value = virgule(g.origine.value === 'agent' ? y.inAgent : y.inAgence);
+    if (e.target.name === 'outQui') g.outPct.value = virgule(y.out);
+    calculAffaire(); return;
+  }
   const f = e.target.form; if (!$('#moy') || !f || !/^(poste|freq)$/.test(e.target.name)) return;
   const m = moyennePoste(f.poste.value); $('#moy').textContent = `En moyenne ${rond(m)} par mois sur les 12 derniers mois.`; f.montant.value = champ(Math.round(m * +f.freq.value));
 });

@@ -93,12 +93,14 @@ button:active{opacity:.6}dialog button.attend{opacity:.75}.attend i{font-style:n
 .duoch{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0 0 16px}.duoch div{background:var(--carte);border-radius:14px;padding:12px 14px}.duoch span{display:block;color:var(--doux);font-size:14px}.duoch b{font-size:21px;letter-spacing:-.01em}.duoch .moins{color:var(--urgent)}
 .info{color:var(--doux);font-size:14px;margin:12px 4px}.petit{font-size:14px}.petit button{min-height:36px;font-size:15px}
 .coche{display:flex;align-items:center;gap:10px;min-height:44px}.coche input{flex:none;width:24px;height:24px;min-height:0;margin:0;-webkit-appearance:checkbox;appearance:auto;accent-color:var(--accent)}
+nav button{font-size:14px;letter-spacing:-.01em}
+@media(min-width:900px){main.large,body:has(main.large) header{max-width:1180px}.cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:26px;align-items:start}}
 </style>
 </head>
 <body>
 <header><h1 id="titre">Finance</h1><span style="white-space:nowrap"><button class="lien" id="reglages" hidden>Réglages</button><button class="lien" id="actualiser" aria-label="Actualiser la liste"><span id="roue">Actualiser</span></button></span></header>
 <main id="vue"></main>
-<nav role="tablist"><button role="tab" data-o="budget">Budget</button><button role="tab" data-o="couts">Coûts</button><button id="plus" aria-label="Noter une dépense"><span aria-hidden="true">+</span></button><button role="tab" data-o="ventes">Ventes</button><button role="tab" data-o="factures">Factures</button></nav>
+<nav role="tablist"><button role="tab" data-o="budget">Budget</button><button role="tab" data-o="couts">Coûts</button><button id="plus" aria-label="Noter une dépense"><span aria-hidden="true">+</span></button><button role="tab" data-o="ventes">Ventes</button><button role="tab" data-o="factures">Factures</button><button role="tab" data-o="equipe">Équipe</button></nav>
 <dialog id="fiche"></dialog>
 <div id="info" role="status" hidden></div>
 <script src="app.js"></script>
