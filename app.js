@@ -97,12 +97,15 @@ const jauge = (p, trop) => `<span class="jauge"><i class="${trop ? 'trop' : ''}"
 const barres = (l, choisi, attr) => { const max = Math.max(...l.map(x => x[1]), 1); return `<div class="barres">${l.map(([m, v]) => `<button data-${attr}="${m}" class="${m === choisi ? 'a' : ''}" aria-label="${nomMois(m)} : ${rond(v)}"><i style="height:${v > 0 ? Math.max(3, v / max * 88) : 0}px"></i>${MOIS[+m.slice(5) - 1].charAt(0).toUpperCase()}</button>`).join('')}</div>`; };
 const douze = an => MOIS.map((x, i) => an + '-' + String(i + 1).padStart(2, '0'));
 
+const aPlan = (nom, an) => etat.reguliers.some(r => r.an === an && (!nom || r.nom === nom));
 // Budget, toujours hors TVA. Mois passé : ce qui a été dépensé. Mois en cours et suivants : au moins ce qui est prévu.
 function budget(m, l) {
   const cour = moisCourant(), reel = Object.fromEntries(grouper(l.filter(x => x.date.startsWith(m) && !x.fixe), x => x.poste)), lignes = [];
   etat.reguliers.forEach(r => {
     if (r.type === 'fixe') { if (actif(r, m)) lignes.push({ id: r.id, nom: r.nom, montant: sansTaux(r.montant, r.taux, true), regle: m <= cour ? sansTaux(r.montant, r.taux, true) : 0, fixe: true }); return; }
+    if (r.an ? r.an !== m.slice(0, 4) : aPlan(r.nom, m.slice(0, 4))) return; // le budget d'une année remplace l'enveloppe habituelle
     const regle = reel[r.nom] || 0; delete reel[r.nom];
+    if (r.plan) { const prevu = r.plan[+m.slice(5) - 1]; if (prevu || regle) lignes.push({ id: r.id, nom: r.nom, montant: m < cour ? regle : Math.max(prevu, regle), regle, prevu, plan: true }); return; }
     if (m < cour) { if (regle) lignes.push({ id: r.id, nom: r.nom, montant: regle, regle, prevu: r.montant, annuel: r.annuel }); return; }
     let prevu = r.montant, anDepense = 0;
     if (r.annuel) { // ce qui reste de l'année, réparti sur les mois restants
@@ -115,7 +118,14 @@ function budget(m, l) {
   });
   Object.entries(reel).forEach(([nom, v]) => lignes.push({ nom, montant: v, regle: v, libre: true }));
   lignes.sort((a, b) => b.montant - a.montant);
-  return { mois: m, lignes, total: somme(lignes), regle: lignes.reduce((t, x) => t + x.regle, 0) };
+  return { mois: m, lignes, prevu: lignes.reduce((t, x) => t + (x.fixe ? x.montant : x.prevu || 0), 0), total: somme(lignes), regle: lignes.reduce((t, x) => t + x.regle, 0) };
+}
+// Année qui a un budget : le prévu face au dépensé, pour le mois et pour les mois terminés
+function comparaison(b, l) {
+  const an = b.mois.slice(0, 4), cour = moisCourant(); if (!aPlan('', an)) return '';
+  const tous = douze(an).map(m => budget(m, l)), faits = tous.filter(x => x.mois < cour), t = (x, k) => x.reduce((s, y) => s + y[k], 0), ecart = t(faits, 'prevu') - t(faits, 'regle');
+  return `<div class="duoch"><div><span>Prévu ce mois</span><b class="n">${euros(b.prevu)}</b></div><div><span>Dépensé ce mois</span><b class="n ${b.regle - b.prevu > 0.5 ? 'moins' : ''}">${euros(b.regle)}</b></div></div>
+  <p class="info">Budget ${an} : ${euros(t(tous, 'prevu'))} pour l'année.${faits.length ? ` De janvier à la fin ${/^[ao]/.test(MOIS[faits.length - 1]) ? 'd\'' : 'de '}${MOIS[faits.length - 1]} : ${euros(t(faits, 'regle'))} dépensés pour ${euros(t(faits, 'prevu'))} prévus, soit ${euros(Math.abs(ecart))} de ${ecart < 0 ? 'trop' : 'moins'}.` : ''}</p>`;
 }
 function vueBudget() {
   const cour = moisCourant(), l = couts(true), min = premierMois(), max = moisPlus(cour, 12); if (!mBudget) mBudget = cour;
@@ -124,12 +134,13 @@ function vueBudget() {
   const ligne = x => {
     if (x.fixe) return `<button class="l" data-regulier="${h(x.id)}"><span>${h(x.nom)}<small>Dépense fixe</small></span><span class="n">${euros(x.montant)}</span></button>`;
     if (x.libre) return `<button class="l" data-detail="${h(x.nom)}"><span>${h(x.nom)}</span><span class="n">${euros(x.montant)}</span></button>`;
+    if (x.plan) return `<button class="l" data-regulier="${h(x.id)}"><span class="env" style="flex:1"><span><span>${h(x.nom)}</span><span class="n">${euros(x.montant)}</span></span>${jauge(x.prevu ? x.regle / x.prevu * 100 : 100, x.regle - x.prevu > 0.004)}<small class="${x.regle - x.prevu > 0.004 ? 'u' : ''}">${euros(x.regle)} dépensés, ${x.prevu ? euros(x.prevu) + ' prévus' : 'rien de prévu'}</small></span></button>`;
     const a = mBudget >= cour && x.annuel, ref = a || x.prevu, fait = a ? x.anDepense : x.regle, reste = ref - fait, passeAn = mBudget < cour && x.annuel;
     return `<button class="l" data-regulier="${h(x.id)}"><span class="env" style="flex:1"><span><span>${h(x.nom)}</span><span class="n">${euros(x.montant)}</span></span>${passeAn ? '<small>Enveloppe annuelle</small>' : jauge(fait / ref * 100, reste < 0)}${passeAn ? '' : `<small class="${reste < -0.004 ? 'u' : ''}">${reste < -0.004 ? (a ? x.an + ' : ' : '') + 'dépassé de ' + euros(-reste) : `${a ? x.an + ' : ' : ''}${euros(fait)} dépensés, reste ${euros(reste)}`}</small>`}</span></button>`;
   };
   return `<div class="mois"><button data-mb="-1" ${mBudget > min ? '' : 'disabled'} aria-label="Mois précédent">‹</button><b>${maj(nomMois(mBudget))}</b><button data-mb="1" ${mBudget < max ? '' : 'disabled'} aria-label="Mois suivant">›</button></div>
   <div class="somme"><b class="n">${euros(b.total)}</b><span>${mBudget < cour ? 'dépensés, hors TVA' : mBudget > cour ? 'à prévoir, hors TVA' : b.total - b.regle > 0.5 ? `prévus hors TVA, dont ${euros(b.regle)} déjà dépensés` : 'dépensés jusqu\'ici, hors TVA'}</span></div>
-  ${barres(annee, mBudget, 'allermois')}
+  ${comparaison(b, l)}${barres(annee, mBudget, 'allermois')}
   <p class="moyenne">En moyenne <b class="n">${rond(base.reduce((t, x) => t + x[1], 0) / base.length)}</b> par mois en ${an}${finis.length && finis.length < 12 ? `, sur ${finis.length} mois ${finis.length > 1 ? 'terminés' : 'terminé'}` : ''}</p>
   <h2>Détail du mois</h2><div class="liste">${b.lignes.map(ligne).join('') || '<p class="vide">Rien ce mois-ci.</p>'}</div>
   ${mBudget !== cour ? '<p><button class="s w" data-allermois="' + cour + '">Revenir à ce mois-ci</button></p>' : ''}<p><button class="s w" data-ajouter>Ajouter une dépense fixe</button></p><p><button class="s w" data-enveloppe>Ajouter une enveloppe</button></p>`;
@@ -167,10 +178,12 @@ function ficheAnnee(titre, l, an, unMois) {
 function vueVentes() {
   const cmd = commandes(), v = ventes(ht), c = couts(ht), l = v.filter(x => x.date.startsWith(date)), ca = somme(l), cout = somme(c.filter(x => x.date.startsWith(date))), an = date.slice(0, 4), res = ca - cout;
   const sansLoyer = !etat.reguliers.some(r => r.type === 'fixe' && r.debut <= (parMois ? date : date + '-12'));
+  const but = (etat.objectifs || {})[an], fait = but ? somme(ventes(true).filter(x => x.date.startsWith(an))) : 0;
+  const objectif = but ? `<div class="liste" style="margin-bottom:14px"><div class="l"><span class="env" style="flex:1"><span><span>Ventes prévues en ${an}</span><span class="n">${euros(but)}</span></span>${jauge(fait / but * 100)}<small>${euros(fait)} vendus hors TVA, ${fait < but ? 'reste ' + euros(but - fait) : 'objectif atteint'}</small></span></div></div>` : '';
   return `${cmd}${choixTva()}<div class="somme"><b class="n">${euros(ca)}</b><span>vendus ${periode()}, ${unite()}</span></div>
   <div class="duoch"><div><span>Coûts</span><b class="n">${euros(cout)}</b></div><div><span>Résultat</span><b class="n ${res < 0 ? 'moins' : ''}">${euros(res)}</b></div></div>
   ${barres(douze(an).map(m => [m, somme(v.filter(x => x.date.startsWith(m)))]), parMois ? date : '', 'vmois')}
-  <p class="info">Le résultat ne compte que ce qui est dans l'appli. Salaires, leasings, impôts et TVA à payer sans facture dans le Drive manquent : le vrai résultat est plus bas.${sansLoyer ? ' Le loyer n\'est pas compté pour cette période.' : ''}</p>
+  ${objectif}<p class="info">Le résultat ne compte que ce qui est dans l'appli. ${aPlan('', an) ? 'L\'impôt des sociétés et la TVA à payer manquent, comme les assurances que tu n\'as pas notées avec « + »' : 'Salaires, leasings, impôts et TVA à payer sans facture dans le Drive manquent'} : le vrai résultat est plus bas.${sansLoyer ? ' Le loyer n\'est pas compté pour cette période.' : ''}</p>
   <h2>Par type</h2>${l.length ? lignesCle(grouper(l, x => x.type), 'type') : '<div class="liste"><p class="vide">Aucune vente sur cette période.</p></div>'}
   ${l.length ? `<h2>Factures clients</h2><div class="liste">${l.sort((a, b) => b.date.localeCompare(a.date)).map(x => ligneMontant(x, x.qui, jour(x.date) + (x.montant < 0 ? ', note de crédit' : '') + (x.detail ? ', ' + x.detail : ''))).join('')}</div>` : ''}`;
 }
@@ -255,6 +268,8 @@ const champsFixe = r => `<label>Nom<input name="nom" maxlength="60" value="${h(r
 function ficheRegulier(id) {
   const r = etat.reguliers.find(x => x.id === id); if (!r) return;
   const m = onglet === 'budget' ? mBudget : moisCourant();
+  if (r.plan) return ouvrir(r.nom, `<label>Prévu en ${nomMois(m)}, hors TVA (€)<input name="montant" inputmode="decimal" value="${champ(r.plan[+m.slice(5) - 1])}"></label>${m.slice(5) < '12' ? menu('Ce montant vaut', 'suite', [['mois', 'Seulement en ' + nomMois(m)], ['suite', 'De ' + nomMois(m) + ' à décembre']], 'mois') : ''}
+  <p class="info">Prévu sur l'année ${r.an} : ${euros(r.plan.reduce((x, y) => x + y, 0))}.</p><button type="button" class="p w" data-modifier="${h(id)}" data-mois="${m}">Enregistrer</button><p><button type="button" class="s w" data-detail="${h(r.nom)}">Voir les factures</button></p>${effacer('supprimer', id, 'Retirer du budget ' + r.an)}`);
   if (r.type === 'budget') return ouvrir(r.nom, `<label>Enveloppe par ${r.annuel ? 'an' : 'mois'}, hors TVA (€)<input name="montant" inputmode="decimal" value="${champ(r.montant)}"></label><button type="button" class="p w" data-modifier="${h(id)}">Enregistrer</button><p><button type="button" class="s w" data-detail="${h(r.nom)}">Voir les factures</button></p>${effacer('supprimer', id, 'Retirer l\'enveloppe')}`);
   ouvrir(r.nom, `${champsFixe(r)}${m > r.debut ? menu('Ces changements valent', 'depuis', [['', 'Depuis le début'], [m, 'À partir de ' + nomMois(m)]].map(x => x[0] ? x : ['debut', x[1]]), 'debut') : ''}
   <p class="info">${(r.mois || []).length ? 'Revient en ' + r.mois.map(x => MOIS[x - 1]).join(', ') : 'Revient chaque mois'}${r.fin ? ", jusqu'en " + nomMois(r.fin) : ''}.</p>
@@ -266,7 +281,7 @@ function ficheAjout() {
 // Moyenne des 12 derniers mois terminés, proposée comme montant
 function moyennePoste(p) { const fin = moisCourant(), debut = moisPlus(fin, -12); return somme(couts(true).filter(x => x.poste === p && !x.fixe && x.date.slice(0, 7) >= debut && x.date.slice(0, 7) < fin)) / 12; }
 function ficheEnveloppe() {
-  const l = etat.postes.filter(p => !etat.reguliers.some(r => r.type === 'budget' && r.nom === p)), v = grouper(couts(true).filter(x => l.includes(x.poste) && !x.fixe), x => x.poste).map(x => x[0])[0] || l[0];
+  const l = etat.postes.filter(p => !etat.reguliers.some(r => r.type === 'budget' && !r.an && r.nom === p) && !aPlan(p, (mBudget || moisCourant()).slice(0, 4))), v = grouper(couts(true).filter(x => l.includes(x.poste) && !x.fixe), x => x.poste).map(x => x[0])[0] || l[0];
   if (!l.length) return informer('Tous les postes ont déjà une enveloppe.');
   ouvrir('Enveloppe', `<p class="info" style="margin-top:0">Les factures et les dépenses de ce poste en sont déduites. Montant hors TVA.</p>${menu('Poste', 'poste', l, v)}<label>Montant (€)<input name="montant" inputmode="decimal" value="${champ(Math.round(moyennePoste(v)))}"></label><p class="info" id="moy">En moyenne ${rond(moyennePoste(v))} par mois sur les 12 derniers mois.</p>${menu('Fréquence', 'freq', [[1, 'Par mois'], [12, 'Par an']], 1)}<button type="button" class="p w" data-creerenv>Ajouter au budget</button>`);
 }
@@ -311,7 +326,7 @@ document.addEventListener('click', e => {
   else if (d.corriger) { const c = champs(); agir('corriger', { id: d.corriger, poste: c.poste, type: c.type, tva: c.tva, tous: 'tous' in c }, 'Enregistré'); }
   else if ('noter' in d) { const c = champs(); if (!c.montant) return informer('Indique un montant.'); if (!c.poste) return informer('Choisis un poste.'); agir('noterDepense', Object.assign({ id: d.noter, jeton: d.jeton }, c), 'Dépense enregistrée'); }
   else if (d.oter) agir('effacerDepense', { id: d.oter }, 'Dépense effacée');
-  else if (d.modifier) { const c = champs(); if (c.depuis === 'debut') delete c.depuis; agir('modifierRegulier', Object.assign({ id: d.modifier }, c), 'Enregistré'); }
+  else if (d.modifier) { const c = champs(); if (c.depuis === 'debut') delete c.depuis; if (d.mois) c.mois = d.mois; agir('modifierRegulier', Object.assign({ id: d.modifier }, c), 'Enregistré'); }
   else if (d.arreter) agir('arreterRegulier', { id: d.arreter, fin: d.fin }, 'Enregistré');
   else if (d.supprimer) agir('supprimerRegulier', { id: d.supprimer }, 'Retiré du budget');
   else if ('creer' in d) { const c = champs(), n = +String(c.debut).slice(5); agir('ajouterRegulier', { nom: c.nom, montant: c.montant, taux: c.taux, debut: c.debut, mois: c.freq === '12' ? [n] : c.freq === '3' ? [0, 3, 6, 9].map(x => (n - 1 + x) % 12 + 1).sort((x, y) => x - y) : [] }, 'Ajoutée au budget'); }
