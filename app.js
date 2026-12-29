@@ -159,10 +159,13 @@ function vueBudget() {
 }
 
 /* Période et TVA, communes aux coûts et aux ventes */
-function commandes() {
-  const auj = etat.aujourdhui.slice(0, parMois ? 7 : 4); if (!date || date.length !== auj.length) date = auj;
+// Ventes en cours pas encore facturées : comptées au mois de l'acte ; sans date sûre, seulement dans l'année
+const prevues = () => (etat.affaires || []).filter(v => enCours(v) && !v.facture).map(v => ({ v, an: anVente(v), mois: v.acte && !retard(v) ? v.acte.slice(0, 7) : '', montant: v.hono * (ht ? 1 : 1.21) }));
+const finVentes = () => prevues().map(x => x.an).concat(Object.keys(etat.objectifs || {}), anCourant()).sort().pop() + '-12';
+function commandes(avenir) {
+  const auj = etat.aujourdhui.slice(0, parMois ? 7 : 4), fin = avenir ? finVentes().slice(0, auj.length) : auj; if (!date || date.length !== auj.length || date > fin) date = auj;
   return `<div class="bascule">${bouton('duree', 'mois', 'Par mois', parMois)}${bouton('duree', 'an', 'Par an', !parMois)}</div>
-  <div class="mois"><button data-recule="-1" ${date > premierMois().slice(0, auj.length) ? '' : 'disabled'} aria-label="Période précédente">‹</button><b>${parMois ? maj(nomMois(date)) : date}</b><button data-recule="1" ${date >= auj ? 'disabled' : ''} aria-label="Période suivante">›</button></div>`;
+  <div class="mois"><button data-recule="-1" ${date > premierMois().slice(0, auj.length) ? '' : 'disabled'} aria-label="Période précédente">‹</button><b>${parMois ? maj(nomMois(date)) : date}</b><button data-recule="1" ${date >= fin ? 'disabled' : ''} aria-label="Période suivante">›</button></div>`;
 }
 const choixTva = () => `<div class="bascule petit">${bouton('tva', 'ht', 'Hors TVA', ht)}${bouton('tva', 'ttc', 'TVA comprise', !ht)}</div>`;
 const periode = () => parMois ? enMois(date) : 'en ' + date;
@@ -188,15 +191,19 @@ function ficheAnnee(titre, l, an, unMois) {
 }
 
 function vueVentes() {
-  const cmd = commandes(), v = ventes(ht), c = couts(ht), l = v.filter(x => x.date.startsWith(date)), ca = somme(l), cout = somme(c.filter(x => x.date.startsWith(date))), an = date.slice(0, 4), res = ca - cout;
+  const cmd = commandes(true), futur = date > etat.aujourdhui.slice(0, date.length), v = ventes(ht), c = couts(ht), l = v.filter(x => x.date.startsWith(date)), ca = somme(l), cout = somme(c.filter(x => x.date.startsWith(date))), an = date.slice(0, 4), res = ca - cout;
   const sansLoyer = !etat.reguliers.some(r => r.type === 'fixe' && r.debut <= (parMois ? date : date + '-12'));
-  const but = (etat.objectifs || {})[an], fait = but ? somme(ventes(true).filter(x => x.date.startsWith(an))) : 0;
-  const objectif = but ? `<div class="liste" style="margin-bottom:14px"><div class="l"><span class="env" style="flex:1"><span><span>Ventes prévues en ${an}</span><span class="n">${euros(but)}</span></span>${jauge(fait / but * 100)}<small>${euros(fait)} vendus hors TVA, ${fait < but ? 'reste ' + euros(but - fait) : 'objectif atteint'}</small></span></div></div>` : '';
-  return `${cmd}${choixTva()}<div class="somme"><b class="n">${euros(ca)}</b><span>vendus ${periode()}, ${unite()}</span></div>
-  <div class="duoch"><div><span>Coûts</span><b class="n">${euros(cout)}</b></div><div><span>Résultat</span><b class="n ${res < 0 ? 'moins' : ''}">${euros(res)}</b></div></div>
-  ${barres(douze(an).map(m => [m, somme(v.filter(x => x.date.startsWith(m)))]), parMois ? date : '', 'vmois')}
-  ${objectif}<p class="info">Le résultat ne compte que ce qui est dans l'appli. ${etat.reguliers.some(r => r.type === 'fixe' && r.an === an) ? 'Salaires, charges, assurances, amortissements et impôt de ' + an + ' viennent de la banque et de la comptabilité. De petits frais sans facture dans le Drive manquent encore' : aPlan('', an) ? 'L\'impôt des sociétés et la TVA à payer manquent, comme les assurances que tu n\'as pas notées avec « + »' : 'Salaires, leasings, impôts et TVA à payer sans facture dans le Drive manquent'} : le vrai résultat est plus bas.${sansLoyer ? ' Le loyer n\'est pas compté pour cette période.' : ''}</p>
-  <h2>Par type</h2>${l.length ? lignesCle(grouper(l, x => x.type), 'type') : '<div class="liste"><p class="vide">Aucune vente sur cette période.</p></div>'}
+  const but = (etat.objectifs || {})[an], fait = but ? somme(ventes(true).filter(x => x.date.startsWith(an))) : 0, venir = prevues().filter(x => x.an === an).reduce((t, x) => t + x.v.hono, 0);
+  const objectif = but ? `<div class="liste" style="margin-bottom:14px"><div class="l"><span class="env" style="flex:1"><span><span>Objectif ${an}</span><span class="n">${euros(but)}</span></span>${jauge((fait + venir) / but * 100)}<small>${euros(fait)} facturés${venir ? ', ' + euros(venir) + ' prévus' : ''}, ${fait + venir < but ? 'à trouver : ' + euros(but - fait - venir) : 'objectif atteint'} (hors TVA)</small></span></div></div>` : '';
+  const pAn = prevues().filter(x => x.an === an), p = parMois ? pAn.filter(x => x.mois === date) : pAn, sansDate = pAn.filter(x => !x.mois), attendu = somme(p);
+  return `${cmd}${choixTva()}<div class="somme"><b class="n">${euros(futur ? attendu : ca)}</b><span>${futur ? 'prévus' : 'vendus'} ${periode()}, ${unite()}</span></div>
+  ${futur ? '' : `<div class="duoch"><div><span>Coûts</span><b class="n">${euros(cout)}</b></div><div><span>Résultat</span><b class="n ${res < 0 ? 'moins' : ''}">${euros(res)}</b></div></div>`}
+  ${barres(douze(an).map(m => [m, somme(v.filter(x => x.date.startsWith(m))) + somme(pAn.filter(x => x.mois === m))]), parMois ? date : '', 'vmois')}
+  ${objectif}${p.length ? `<h2>Ventes prévues : ${euros(attendu)}</h2><div class="liste">${p.map(x => ligneAffaire(x.v)).join('')}</div>` : ''}
+  ${sansDate.length ? `<p class="info">${euros(somme(sansDate))} sans date d'acte sûre (${sansDate.map(x => h(x.v.bien)).join(', ')}) : ${parMois ? 'comptés dans l\'année, pas dans un mois' : 'comptés dans l\'année, pas dans les barres'}.</p>` : ''}
+  ${futur ? `<p class="info">Honoraires des ventes en cours, pas encore facturés. Les coûts prévus sont dans Budget.</p>` : ''}
+  ${futur ? '' : `<p class="info">Le résultat ne compte que ce qui est dans l'appli. ${etat.reguliers.some(r => r.type === 'fixe' && r.an === an) ? 'Salaires, charges, assurances, amortissements et impôt de ' + an + ' viennent de la banque et de la comptabilité. De petits frais sans facture dans le Drive manquent encore' : aPlan('', an) ? 'L\'impôt des sociétés et la TVA à payer manquent, comme les assurances que tu n\'as pas notées avec « + »' : 'Salaires, leasings, impôts et TVA à payer sans facture dans le Drive manquent'} : le vrai résultat est plus bas.${sansLoyer ? ' Le loyer n\'est pas compté pour cette période.' : ''}</p>
+  <h2>Par type</h2>${l.length ? lignesCle(grouper(l, x => x.type), 'type') : '<div class="liste"><p class="vide">Aucune vente sur cette période.</p></div>'}`}
   ${l.length ? `<h2>Factures clients</h2><div class="liste">${l.sort((a, b) => b.date.localeCompare(a.date)).map(x => ligneMontant(x, x.qui, jour(x.date) + (x.montant < 0 ? ', note de crédit' : '') + (x.detail ? ', ' + x.detail : ''))).join('')}</div>` : ''}`;
 }
 
@@ -455,9 +462,9 @@ document.addEventListener('click', e => {
   else if (d.o) { onglet = d.o; if (onglet === 'budget') mBudget = null; dessiner(); scrollTo(0, 0); }
   else if (d.mb) { mBudget = moisPlus(mBudget, +d.mb); dessiner(); }
   else if (d.allermois) { mBudget = d.allermois; dessiner(); }
-  else if (d.vmois) { if (d.vmois > moisCourant()) return; parMois = true; date = d.vmois; dessiner(); }
+  else if (d.vmois) { if (d.vmois > finVentes()) return; parMois = true; date = d.vmois; dessiner(); }
   else if (d.par && !b.closest('dialog')) { coutPar = d.par; dessiner(); }
-  else if (d.duree) { const m = d.duree === 'mois'; if (m !== parMois) { parMois = m; date = m ? (date === anCourant() ? moisCourant() : date + '-12') : date.slice(0, 4); } dessiner(); }
+  else if (d.duree) { const m = d.duree === 'mois'; if (m !== parMois) { parMois = m; date = m ? (date === anCourant() ? moisCourant() : date + (date > anCourant() ? '-01' : '-12')) : date.slice(0, 4); } dessiner(); }
   else if (d.recule) { date = parMois ? moisPlus(date, +d.recule) : String(+date + +d.recule); dessiner(); }
   else if (d.tva) { ht = d.tva === 'ht'; dessiner(); }
   else if (d.cout) ficheAnnee(d.cout, couts(ht).filter(x => x[coutPar] === d.cout), date.slice(0, 4), parMois && date);
