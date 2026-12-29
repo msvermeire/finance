@@ -73,11 +73,13 @@ function informer(t) {
 /* Calculs : coûts et ventes, hors TVA ou TVA comprise */
 const montantDe = (f, sansTva) => sansTva ? f.ttc - f.tva : f.ttc;
 const sansTaux = (v, taux, sansTva) => sansTva ? v / (1 + (taux || 0) / 100) : v;
-const actif = (r, m) => (!r.debut || m >= r.debut) && (!r.fin || m <= r.fin) && (!(r.mois || []).length || r.mois.includes(+m.slice(5)));
+// Dépense fixe dont le montant change selon le mois : 12 montants pour une année
+const prixFixe = (r, m) => r.plan ? (r.an === m.slice(0, 4) ? r.plan[+m.slice(5) - 1] : 0) : r.montant;
+const actif = (r, m) => (!r.plan || prixFixe(r, m) > 0) && (!r.debut || m >= r.debut) && (!r.fin || m <= r.fin) && (!(r.mois || []).length || r.mois.includes(+m.slice(5)));
 function couts(sansTva) {
   const l = etat.factures.filter(f => f.sens === 'achat' && !f.copie && f.date).map(f => ({ date: f.date, qui: f.qui, poste: f.poste, detail: f.detail, montant: montantDe(f, sansTva), f: f.id }))
     .concat(etat.depenses.map(x => ({ date: x.date, qui: x.lieu || 'Sans commerce', poste: x.poste, detail: x.note, montant: sansTaux(x.montant, x.taux, sansTva), dep: x.id })));
-  etat.reguliers.filter(r => r.type === 'fixe').forEach(r => { for (let m = r.debut; m <= moisCourant(); m = moisPlus(m, 1)) if (actif(r, m)) l.push({ date: m + '-01', qui: r.nom, poste: r.nom, montant: sansTaux(r.montant, r.taux, sansTva), fixe: r.id }); });
+  etat.reguliers.filter(r => r.type === 'fixe').forEach(r => { for (let m = r.debut; m <= moisCourant(); m = moisPlus(m, 1)) if (actif(r, m)) l.push({ date: m + '-01', qui: r.nom, poste: r.nom, montant: sansTaux(prixFixe(r, m), r.taux, sansTva), fixe: r.id }); });
   return l;
 }
 const ventes = sansTva => etat.factures.filter(f => f.sens === 'vente' && !f.copie && f.date).map(f => ({ date: f.date, qui: f.qui, type: f.type, detail: f.detail, montant: montantDe(f, sansTva), f: f.id }));
@@ -97,12 +99,12 @@ const jauge = (p, trop) => `<span class="jauge"><i class="${trop ? 'trop' : ''}"
 const barres = (l, choisi, attr) => { const max = Math.max(...l.map(x => x[1]), 1); return `<div class="barres">${l.map(([m, v]) => `<button data-${attr}="${m}" class="${m === choisi ? 'a' : ''}" aria-label="${nomMois(m)} : ${rond(v)}"><i style="height:${v > 0 ? Math.max(3, v / max * 88) : 0}px"></i>${MOIS[+m.slice(5) - 1].charAt(0).toUpperCase()}</button>`).join('')}</div>`; };
 const douze = an => MOIS.map((x, i) => an + '-' + String(i + 1).padStart(2, '0'));
 
-const aPlan = (nom, an) => etat.reguliers.some(r => r.an === an && (!nom || r.nom === nom));
+const aPlan = (nom, an) => etat.reguliers.some(r => r.type === 'budget' && r.an === an && (!nom || r.nom === nom));
 // Budget, toujours hors TVA. Mois passé : ce qui a été dépensé. Mois en cours et suivants : au moins ce qui est prévu.
 function budget(m, l) {
   const cour = moisCourant(), reel = Object.fromEntries(grouper(l.filter(x => x.date.startsWith(m) && !x.fixe), x => x.poste)), lignes = [];
   etat.reguliers.forEach(r => {
-    if (r.type === 'fixe') { if (actif(r, m)) lignes.push({ id: r.id, nom: r.nom, montant: sansTaux(r.montant, r.taux, true), regle: m <= cour ? sansTaux(r.montant, r.taux, true) : 0, fixe: true }); return; }
+    if (r.type === 'fixe') { if (actif(r, m)) lignes.push({ id: r.id, nom: r.nom, montant: sansTaux(prixFixe(r, m), r.taux, true), regle: m <= cour ? sansTaux(prixFixe(r, m), r.taux, true) : 0, fixe: true }); return; }
     if (r.an ? r.an !== m.slice(0, 4) : aPlan(r.nom, m.slice(0, 4))) return; // le budget d'une année remplace l'enveloppe habituelle
     const regle = reel[r.nom] || 0; delete reel[r.nom];
     if (r.plan) { const prevu = r.plan[+m.slice(5) - 1]; if (prevu || regle) lignes.push({ id: r.id, nom: r.nom, montant: m < cour ? regle : Math.max(prevu, regle), regle, prevu, plan: true }); return; }
@@ -183,7 +185,7 @@ function vueVentes() {
   return `${cmd}${choixTva()}<div class="somme"><b class="n">${euros(ca)}</b><span>vendus ${periode()}, ${unite()}</span></div>
   <div class="duoch"><div><span>Coûts</span><b class="n">${euros(cout)}</b></div><div><span>Résultat</span><b class="n ${res < 0 ? 'moins' : ''}">${euros(res)}</b></div></div>
   ${barres(douze(an).map(m => [m, somme(v.filter(x => x.date.startsWith(m)))]), parMois ? date : '', 'vmois')}
-  ${objectif}<p class="info">Le résultat ne compte que ce qui est dans l'appli. ${aPlan('', an) ? 'L\'impôt des sociétés et la TVA à payer manquent, comme les assurances que tu n\'as pas notées avec « + »' : 'Salaires, leasings, impôts et TVA à payer sans facture dans le Drive manquent'} : le vrai résultat est plus bas.${sansLoyer ? ' Le loyer n\'est pas compté pour cette période.' : ''}</p>
+  ${objectif}<p class="info">Le résultat ne compte que ce qui est dans l'appli. ${etat.reguliers.some(r => r.type === 'fixe' && r.an === an) ? 'Salaires, charges, assurances, amortissements et impôt de ' + an + ' viennent de la banque et de la comptabilité. De petits frais sans facture dans le Drive manquent encore' : aPlan('', an) ? 'L\'impôt des sociétés et la TVA à payer manquent, comme les assurances que tu n\'as pas notées avec « + »' : 'Salaires, leasings, impôts et TVA à payer sans facture dans le Drive manquent'} : le vrai résultat est plus bas.${sansLoyer ? ' Le loyer n\'est pas compté pour cette période.' : ''}</p>
   <h2>Par type</h2>${l.length ? lignesCle(grouper(l, x => x.type), 'type') : '<div class="liste"><p class="vide">Aucune vente sur cette période.</p></div>'}
   ${l.length ? `<h2>Factures clients</h2><div class="liste">${l.sort((a, b) => b.date.localeCompare(a.date)).map(x => ligneMontant(x, x.qui, jour(x.date) + (x.montant < 0 ? ', note de crédit' : '') + (x.detail ? ', ' + x.detail : ''))).join('')}</div>` : ''}`;
 }
@@ -267,9 +269,10 @@ function ficheDepense(id) {
 const champsFixe = r => `<label>Nom<input name="nom" maxlength="60" value="${h(r.nom)}"></label><div class="duo"><label>Montant payé (€)<input name="montant" inputmode="decimal" value="${champ(r.montant)}"></label><label>Premier mois<input type="month" name="debut" value="${h(r.debut)}" placeholder="2026-01"></label></div>${menu('TVA comprise dans le prix', 'taux', TAUX, r.taux || 0)}`;
 function ficheRegulier(id) {
   const r = etat.reguliers.find(x => x.id === id); if (!r) return;
-  const m = onglet === 'budget' ? mBudget : moisCourant();
-  if (r.plan) return ouvrir(r.nom, `<label>Prévu en ${nomMois(m)}, hors TVA (€)<input name="montant" inputmode="decimal" value="${champ(r.plan[+m.slice(5) - 1])}"></label>${m.slice(5) < '12' ? menu('Ce montant vaut', 'suite', [['mois', 'Seulement en ' + nomMois(m)], ['suite', 'De ' + nomMois(m) + ' à décembre']], 'mois') : ''}
-  <p class="info">Prévu sur l'année ${r.an} : ${euros(r.plan.reduce((x, y) => x + y, 0))}.</p><button type="button" class="p w" data-modifier="${h(id)}" data-mois="${m}">Enregistrer</button><p><button type="button" class="s w" data-detail="${h(r.nom)}">Voir les factures</button></p>${effacer('supprimer', id, 'Retirer du budget ' + r.an)}`);
+  let m = onglet === 'budget' ? mBudget : parMois && date ? date : moisCourant(); if (r.plan && m.slice(0, 4) !== r.an) m = r.an + '-12';
+  const fixe = r.type === 'fixe';
+  if (r.plan) return ouvrir(r.nom, `<label>${fixe ? 'Montant' : 'Prévu'} en ${nomMois(m)}, hors TVA (€)<input name="montant" inputmode="decimal" value="${champ(r.plan[+m.slice(5) - 1])}"></label>${m.slice(5) < '12' ? menu('Ce montant vaut', 'suite', [['mois', 'Seulement en ' + nomMois(m)], ['suite', 'De ' + nomMois(m) + ' à décembre']], 'mois') : ''}
+  <p class="info">${fixe ? 'Total de ' : 'Prévu sur l\'année '}${r.an} : ${euros(r.plan.reduce((x, y) => x + y, 0))}.</p><button type="button" class="p w" data-modifier="${h(id)}" data-mois="${m}">Enregistrer</button>${fixe ? '' : `<p><button type="button" class="s w" data-detail="${h(r.nom)}">Voir les factures</button></p>`}${effacer('supprimer', id, (fixe ? 'Effacer pour ' : 'Retirer du budget ') + r.an)}`);
   if (r.type === 'budget') return ouvrir(r.nom, `<label>Enveloppe par ${r.annuel ? 'an' : 'mois'}, hors TVA (€)<input name="montant" inputmode="decimal" value="${champ(r.montant)}"></label><button type="button" class="p w" data-modifier="${h(id)}">Enregistrer</button><p><button type="button" class="s w" data-detail="${h(r.nom)}">Voir les factures</button></p>${effacer('supprimer', id, 'Retirer l\'enveloppe')}`);
   ouvrir(r.nom, `${champsFixe(r)}${m > r.debut ? menu('Ces changements valent', 'depuis', [['', 'Depuis le début'], [m, 'À partir de ' + nomMois(m)]].map(x => x[0] ? x : ['debut', x[1]]), 'debut') : ''}
   <p class="info">${(r.mois || []).length ? 'Revient en ' + r.mois.map(x => MOIS[x - 1]).join(', ') : 'Revient chaque mois'}${r.fin ? ", jusqu'en " + nomMois(r.fin) : ''}.</p>
