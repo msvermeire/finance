@@ -8,7 +8,7 @@ const millions = v => espace((Math.round(v / 100000) / 10).toLocaleString('fr-BE
 const lectureBut = (b, agent) => {
   const t = etat.equipe.taux, nb = Math.round(b / honoMoyen()), biens = Math.ceil(nb / TAUX_VENDU), valeur = t.hono > 0 ? b / (t.hono / 100) : 0, r = b * partAgent();
   const alerte = agent ? r < REVENU_MIN - 0.5 ? ` <b class="u">Moins de ${rond(REVENU_MIN)} pour l'agent</b>` : r > REVENU_MAX + 0.5 ? ` <b class="u">Au-dessus du maximum de ${rond(REVENU_MAX)}</b>` : '' : '';
-  return `<small>${agent ? `Environ ${rond(r)} de commissions pour lui. ` : ''}${valeur ? `${millions(valeur)} de ventes, ` : ''}${nb} vente${nb > 1 ? 's' : ''}, ${biens} bien${biens > 1 ? 's' : ''} à rentrer.${alerte}</small>`;
+  return `<small>${agent ? `Environ ${rond(r)} de commissions. ` : ''}${valeur ? `${millions(valeur)} de ventes, ` : ''}${nb} vente${nb > 1 ? 's' : ''}, ${biens} bien${biens > 1 ? 's' : ''} à rentrer.${alerte}</small>`;
 };
 const baseBut = () => `Ventes et biens : environ ${rond(honoMoyen())} d'honoraires par vente, ${virgule(etat.equipe.taux.hono)} % du prix, ${Math.round(TAUX_VENDU * 100)} % des biens rentrés vendus.`;
 const bornesAgent = () => { const p = partAgent(); return p ? `Pour un agent qui rentre ses biens et trouve ses acquéreurs, ${rond(REVENU_MIN / p)} donnent environ ${rond(REVENU_MIN)} de commissions et ${rond(REVENU_MAX / p)} environ ${rond(REVENU_MAX)}, le maximum.` : ''; };
