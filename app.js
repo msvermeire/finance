@@ -4,7 +4,7 @@ const MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 
 const TITRES = { budget: 'Budget', couts: 'Coûts', ventes: "Chiffre d'affaires", factures: 'Factures', equipe: 'Équipe' }, CLE = 'finance_synectics_cle', NOM = 'Finance Synectics';
 const range = { lire: c => { try { return localStorage.getItem(c); } catch (e) { return null; } }, ecrire: (c, v) => { try { localStorage.setItem(c, v); } catch (e) {} } };
 let code = null, cache = 0, cle = null, etat = null, onglet = 'budget', occupe = false;
-let mBudget = null, parMois = true, date = null, coutPar = 'poste', filtre = '', ht = true, recherche = '', aVoir = false, limite = 40, sensVu = '';
+let mBudget = null, parMois = true, date = null, coutPar = 'poste', filtre = '', ht = true, recherche = '', aVoir = '', limite = 40, sensVu = '';
 
 const h = t => String(t == null ? '' : t).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 const espace = t => t.replace(/[\u202f\u00a0.](?=\d{3})/g, '\u00a0');
@@ -196,10 +196,13 @@ function vueVentes() {
   const but = (etat.objectifs || {})[an], fait = but ? somme(ventes(true).filter(x => x.date.startsWith(an))) : 0, venir = prevues().filter(x => x.an === an).reduce((t, x) => t + x.v.hono, 0);
   const objectif = but ? `<div class="liste" style="margin-bottom:14px"><div class="l"><span class="env" style="flex:1"><span><span>Objectif ${an}</span><span class="n">${euros(but)}</span></span>${jauge((fait + venir) / but * 100)}<small>${euros(fait)} facturés${venir ? ', ' + euros(venir) + ' prévus' : ''}, ${fait + venir < but ? 'à trouver : ' + euros(but - fait - venir) : 'objectif atteint'} (hors TVA)</small></span></div></div>` : '';
   const pAn = prevues().filter(x => x.an === an), p = parMois ? pAn.filter(x => x.mois === date) : pAn, sansDate = pAn.filter(x => !x.mois), attendu = somme(p);
+  const present = date === etat.aujourdhui.slice(0, date.length), dues = etat.suivi ? ouvertes() : [], tard = dues.filter(f => attentePaiement(f).retard).length, cours = etat.affaires.filter(enCours).sort(parDate), seules = dues.filter(f => f.type === 'Vente' && !affaireDe(f)).sort(parAttente);
+  const encaisser = present && dues.length ? `<div class="liste" style="margin-bottom:14px"><button class="l" data-ouvertes><span>À encaisser<small class="${tard ? 'u' : ''}">${dues.length} facture${dues.length > 1 ? 's' : ''}${tard ? `, dont ${tard} en retard` : ''}</small></span><span class="n">${euros(dues.reduce((t, f) => t + f.reste, 0))}<small style="font-weight:400">TVA comprise</small></span></button></div>` : '';
+  const suivi = etat.suivi && present && cours.length + seules.length ? `<h2>Suivi des ventes</h2><div class="liste">${seules.map(ligneVenteFacturee).join('')}${cours.map(ligneAffaire).join('')}</div><p class="info">Honoraires hors TVA. Touche une vente pour changer ses dates.</p>` : '';
   return `${cmd}${choixTva()}<div class="somme"><b class="n">${euros(futur ? attendu : ca)}</b><span>${futur ? 'prévus' : 'vendus'} ${periode()}, ${unite()}</span></div>
   ${futur ? '' : `<div class="duoch"><div><span>Coûts</span><b class="n">${euros(cout)}</b></div><div><span>Résultat</span><b class="n ${res < 0 ? 'moins' : ''}">${euros(res)}</b></div></div>`}
   ${barres(douze(an).map(m => [m, somme(v.filter(x => x.date.startsWith(m))) + somme(pAn.filter(x => x.mois === m))]), parMois ? date : '', 'vmois')}
-  ${objectif}${p.length ? `<h2>Ventes prévues : ${euros(attendu)}</h2><div class="liste">${p.map(x => ligneAffaire(x.v)).join('')}</div>` : ''}
+  ${encaisser}${objectif}${suivi ? (p.length ? `<p class="info">Encore prévus ${periode()} : ${euros(attendu)}, ${unite()}.</p>` : '') + suivi : p.length ? `<h2>Ventes prévues : ${euros(attendu)}</h2><div class="liste">${p.map(x => ligneAffaire(x.v)).join('')}</div>` : ''}
   ${sansDate.length ? `<p class="info">${euros(somme(sansDate))} sans date d'acte sûre (${sansDate.map(x => h(x.v.bien)).join(', ')}) : ${parMois ? 'comptés dans l\'année, pas dans un mois' : 'comptés dans l\'année, pas dans les barres'}.</p>` : ''}
   ${futur ? `<p class="info">Honoraires des ventes en cours, pas encore facturés. Les coûts prévus sont dans Budget.</p>` : ''}
   ${futur ? '' : `<p class="info">Le résultat ne compte que ce qui est dans l'appli. ${etat.reguliers.some(r => r.type === 'fixe' && r.an === an) ? 'Salaires, charges, assurances, amortissements et impôt de ' + an + ' viennent de la banque et de la comptabilité. De petits frais sans facture dans le Drive manquent encore' : aPlan('', an) ? 'L\'impôt des sociétés et la TVA à payer manquent, comme les assurances que tu n\'as pas notées avec « + »' : 'Salaires, leasings, impôts et TVA à payer sans facture dans le Drive manquent'} : le vrai résultat est plus bas.${sansLoyer ? ' Le loyer n\'est pas compté pour cette période.' : ''}</p>
@@ -212,19 +215,19 @@ const MOTS_TVA = { lue: 'Lue dans la facture', main: 'Corrigée à la main', hab
 function lignesFactures() {
   const q = simple(recherche), tout = etat.factures.map(f => ({ f, date: f.date, t: f.qui + ' ' + f.detail + ' ' + (f.num || '') + ' ' + (f.poste || f.type) + ' ' + euros(Math.abs(f.ttc)) }))
     .concat(etat.depenses.map(d => ({ d, date: d.date, t: d.lieu + ' ' + d.poste + ' ' + d.note + ' ' + euros(d.montant) })));
-  const l = tout.filter(x => (!sensVu || (x.f ? x.f.sens : 'achat') === sensVu) && simple(x.t).replace(/\u00a0/g, ' ').includes(q) && (!aVoir || (x.f && x.f.aVerifier.length))).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-  return (l.length ? '<div class="liste">' + l.slice(0, limite).map(({ f, d }) => f ? `<button class="l ${f.copie ? 'fait' : ''}" data-facture="${h(f.id)}"><span>${h(f.qui)}<small>${jour(f.date)}, ${f.sens === 'vente' ? 'client' : h(f.poste)}${f.credit ? ', note de crédit' : ''}</small>${f.copie ? '<small class="u">En double, pas comptée</small>' : f.aVerifier.length ? `<small class="u">${h(maj(f.aVerifier.join(', ')))}</small>` : ''}</span><span class="n">${euros(f.ttc)}</span></button>`
+  const l = tout.filter(x => (!sensVu || (x.f ? x.f.sens : 'achat') === sensVu) && simple(x.t).replace(/\u00a0/g, ' ').includes(q) && (!aVoir || (x.f && (aVoir === 'du' ? x.f.reste > 0.004 : x.f.aVerifier.length)))).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  return (l.length ? '<div class="liste">' + l.slice(0, limite).map(({ f, d }) => f ? `<button class="l ${f.copie ? 'fait' : ''}" data-facture="${h(f.id)}"><span>${h(f.qui)}<small>${jour(f.date)}, ${f.sens === 'vente' ? 'client' : h(f.poste)}${f.credit ? ', note de crédit' : ''}</small>${f.copie ? '<small class="u">En double, pas comptée</small>' : f.aVerifier.length ? `<small class="u">${h(maj(f.aVerifier.join(', ')))}</small>` : ''}${f.reste > 0.004 ? `<small class="${attentePaiement(f).retard ? 'u' : ''}">${f.recu ? 'Reste ' + euros(f.reste) : 'Pas payée'}</small>` : ''}</span><span class="n">${euros(f.ttc)}</span></button>`
     : `<button class="l" data-depense="${h(d.id)}"><span>${h(d.lieu || d.poste)}<small>${jour(d.date)}, dépense notée${doublon(d) ? '' : d.note ? ', ' + h(d.note) : ''}</small>${doublon(d) ? '<small class="u">Peut-être aussi en facture</small>' : ''}</span><span class="n">${euros(d.montant)}</span></button>`).join('') + '</div>' : '<p class="vide">Rien trouvé.</p>')
     + (l.length > limite ? '<p><button class="s w" data-plus>Voir les suivantes</button></p>' : '');
 }
 // Une dépense notée avec « + » dont la facture est arrivée ensuite : même montant, à 10 jours près
 const doublon = d => etat.factures.find(f => f.sens === 'achat' && !f.credit && !f.copie && f.date && Math.abs(f.ttc - d.montant) < 0.005 && Math.abs(Date.parse(f.date) - Date.parse(d.date)) <= 864e6);
 function vueFactures() {
-  const der = s => (etat.factures.find(f => f.sens === s && f.date) || {}).date, n = etat.factures.filter(f => f.aVerifier.length && (!sensVu || f.sens === sensVu)).length; if (!n) aVoir = false;
+  const der = s => (etat.factures.find(f => f.sens === s && f.date) || {}).date, n = etat.factures.filter(f => f.aVerifier.length && (!sensVu || f.sens === sensVu)).length, du = sensVu === 'achat' ? 0 : ouvertes().length; if ((aVoir === '1' && !n) || (aVoir === 'du' && !du)) aVoir = '';
   return `<div class="duoch" style="margin-top:12px"><div><span>Dernier fournisseur</span><b>${jour(der('achat'))}</b></div><div><span>Dernier client</span><b>${jour(der('vente'))}</b></div></div>
   ${etat.aLire ? `<p class="info">Lecture de la TVA en cours : encore ${etat.aLire} facture${etat.aLire > 1 ? 's' : ''}. En attendant, leur TVA est provisoire.</p>` : ''}
   <div class="bascule">${bouton('sens', '', 'Tout', !sensVu)}${bouton('sens', 'achat', 'Fournisseurs', sensVu === 'achat')}${bouton('sens', 'vente', 'Clients', sensVu === 'vente')}</div>
-  ${n ? `<div class="bascule petit">${bouton('avoir', '', 'Toutes', !aVoir)}${bouton('avoir', '1', 'À vérifier (' + n + ')', aVoir)}</div>` : ''}
+  ${n || du ? `<div class="bascule petit">${bouton('avoir', '', 'Toutes', !aVoir)}${n ? bouton('avoir', '1', 'À vérifier (' + n + ')', aVoir === '1') : ''}${du ? bouton('avoir', 'du', 'Pas payées (' + du + ')', aVoir === 'du') : ''}</div>` : ''}
   <input type="search" id="chercher" placeholder="Chercher un nom, un numéro, un montant…" aria-label="Chercher dans les factures" value="${h(recherche)}" style="margin:0 0 14px"><div id="lignes">${lignesFactures()}</div>`;
 }
 
@@ -247,7 +250,7 @@ const motCredit = v => v.credit === 'non' ? 'Sans condition de crédit' : v.cred
 // Sans mention, le bien vient du collaborateur ; seul un bien de l'agence est signalé
 const deAgence = v => v.inQui && v.inQui !== 'martin' && v.origine === 'agence';
 const quiFait = v => v.inQui === v.outQui && v.inQui ? `${prenom(v.inQui)}, bien${deAgence(v) ? ' de l\'agence' : ''} et acquéreur` : `Bien${deAgence(v) ? ' de l\'agence' : ''} : ${v.inQui ? prenom(v.inQui) : '?'}, acquéreur : ${v.outQui ? prenom(v.outQui) : '?'}`;
-const ligneAffaire = v => `<button type="button" class="l" data-affaire="${h(v.id)}"><span>${h(v.bien)}<small>${STATUTS.find(x => x[0] === v.statut)[1]}${v.acte ? ', acte ' + (v.statut === 'offre' || v.statut === 'compromis' ? 'prévu ' : '') + 'le ' + jour(v.acte) : enCours(v) ? ', date d\'acte à fixer' : ''}</small>${attendActe(v) ? `<small>${motCredit(v)}</small>` : ''}${enCours(v) && !v.outQui && !v.inQui ? '' : `<small>${h(quiFait(v))}</small>`}${enCours(v) && v.facture ? `<small class="ok"><b>Facturé${v.factureNum ? ' : ' + h(v.factureNum) : ''}</b></small>` : aFacturer(v) ? '<small class="u">À facturer</small>' : ''}${retard(v) ? '<small class="u">Date d\'acte dépassée</small>' : ''}${creditRetard(v) ? '<small class="u">Crédit : date dépassée, accordé ?</small>' : ''}${enCours(v) && manque(v).length ? `<small class="u">À préciser : ${manque(v).join(', ')}</small>` : ''}</span><span class="n" style="text-align:right">${euros(v.hono)}<small style="font-weight:400">dont ${euros(partsDe(v).reduce((t, x) => t + x.montant, 0))}</small></span></button>`;
+const ligneAffaire = v => `<button type="button" class="l suivi" data-affaire="${h(v.id)}"><span>${h(v.bien)}<small>${STATUTS.find(x => x[0] === v.statut)[1]}${v.acte ? etat.suivi ? '' : ', acte le ' + jour(v.acte) : enCours(v) ? ', date d\'acte à fixer' : ''}</small>${attendActe(v) ? `<small>${motCredit(v)}</small>` : ''}${enCours(v) && !v.outQui && !v.inQui ? '' : `<small>${h(quiFait(v))}</small>`}${enCours(v) && v.facture ? `<small class="ok"><b>Facturé${v.factureNum ? ' : ' + h(v.factureNum) : ''}${v.reste === 0 ? ', payé : commission à verser' : ''}</b></small>` : aFacturer(v) ? '<small class="u">À facturer</small>' : ''}${retard(v) ? '<small class="u">Date d\'acte dépassée</small>' : ''}${creditRetard(v) ? '<small class="u">Crédit : date dépassée, accordé ?</small>' : ''}${enCours(v) && manque(v).length ? `<small class="u">À préciser : ${manque(v).join(', ')}</small>` : ''}</span><span class="n" style="text-align:right">${euros(v.hono)}<small style="font-weight:400">dont ${euros(partsDe(v).reduce((t, x) => t + x.montant, 0))}</small></span>${etat.suivi && v.statut !== 'annule' ? etapesAffaire(v) : ''}</button>`;
 const ligneBien = v => `<button type="button" class="l" data-affaire="${h(v.id)}"><span>${h(v.bien)}<small>${v.prix ? rond(v.prix) : 'Prix à préciser'}${v.inQui ? ', rentré par ' + h(prenom(v.inQui)) + (v.inQui === 'martin' ? '' : ' (' + pc(v.inPct) + ')') : ''}</small>${deAgence(v) ? '<small class="ok"><b>Bien de l\'agence</b></small>' : ''}${manque(v).length ? `<small class="u">À préciser : ${manque(v).join(', ')}</small>` : ''}</span><span class="n">${v.hono ? rond(v.hono) : '?'}</span></button>`;
 const NOUVEAU = { dossier: 'Nouveau dossier en vente', offre: 'Offre signée', compromis: 'Compromis signé' };
 const ligneProposition = x => `<button type="button" class="l" data-proposition="${h(x.id)}"><span>${h(x.vente ? etat.affaires.find(v => v.id === x.vente).bien : x.bien)}<small>${NOUVEAU[x.type]}${x.date ? ' du ' + jour(x.date) : ''}${x.prix ? ', ' + rond(x.prix) : ''}</small></span><span class="lien">Vérifier</span></button>`;
@@ -256,6 +259,27 @@ const echeances = () => etat.affaires.filter(attendActe).flatMap(v => [v.credit 
 const ligneEcheance = x => { const n = x.d ? Math.round((Date.parse(x.d) - Date.parse(etat.aujourdhui)) / 864e5) : 0; return `<button type="button" class="l" data-affaire="${h(x.v.id)}"><span>${h(x.v.bien)}<small>${x.t}</small></span><span style="text-align:right">${x.d ? jour(x.d) : 'À fixer'}<small class="${n < 0 ? 'u' : ''}">${!x.d ? '' : n < 0 ? 'dépassé de ' + -n + (n < -1 ? ' jours' : ' jour') : n ? 'dans ' + n + (n > 1 ? ' jours' : ' jour') : 'aujourd\'hui'}</small></span></button>`; };
 // Rappel : facture à préparer quand l'acte est signé, ou prévu dans les 15 jours
 const aFacturer = v => !v.facture && (v.statut === 'acte' || (v.statut === 'compromis' && v.acte && Date.parse(v.acte) - Date.parse(etat.aujourdhui) <= 15 * 864e5));
+/* Suivi d'une vente : compromis, acte, facture, paiement. Les dates viennent de la vente ou, si elle n'est pas dans l'équipe, de la facture. */
+const ouvertes = () => etat.factures.filter(f => f.reste > 0.004);
+const affaireDe = f => (etat.affaires || []).find(v => v.factureId === f.id), datesDe = f => { const v = affaireDe(f) || f; return { compromis: v.compromis, acte: v.acte }; };
+const depuisJours = d => Math.round((Date.parse(etat.aujourdhui) - Date.parse(d)) / 864e5), jours = n => n + (n > 1 ? ' jours' : ' jour');
+const court = d => d.slice(8) + '/' + d.slice(5, 7) + (d.slice(0, 4) === anCourant() ? '' : '/' + d.slice(2, 4));
+// Une vente se paie à l'acte ; les autres factures, dans les 30 jours
+function attentePaiement(f) {
+  const a = f.type === 'Vente' ? datesDe(f).acte : '', n = Math.max(depuisJours(a || f.date), a ? -1e4 : 0), partie = f.recu ? euros(f.recu) + ' reçus sur ' + euros(f.ttc) + ', ' : '';
+  if (a && n < 0) return { t: maj(partie + 'acte prévu le ' + jour(a)), retard: false, n };
+  return { t: maj(partie + (a ? 'acte prévu le ' + jour(a) + ', il y a ' + jours(n) : n ? 'facture d\'il y a ' + jours(n) : 'facture d\'aujourd\'hui')), retard: n > (a ? 7 : 30), n };
+}
+const etapes = l => `<span class="etapes">${l.map(([t, fait, d, u]) => `<i class="${fait ? 'f' : u ? 'u' : ''}"><b>${t}</b>${d || (fait ? 'oui' : '…')}</i>`).join('')}</span>`;
+const etapesAffaire = v => { const f = v.factureId && etat.factures.find(x => x.id === v.factureId), acte = v.statut === 'acte' || v.statut === 'fini'; return etapes([['Compromis', v.statut !== 'offre' && v.statut !== 'vente', v.compromis ? court(v.compromis) : ''], ['Acte', acte, v.acte ? court(v.acte) : '', retard(v)], ['Facture', v.facture, f ? court(f.date) : ''], ['Payée', v.facture && v.reste === 0, f && f.recuLe && !f.reste ? court(f.recuLe) : '', f && f.reste > 0 && attentePaiement(f).retard]]); };
+const etapesFacture = f => etapes([['Compromis', !!f.compromis, f.compromis ? court(f.compromis) : ''], ['Acte', !f.reste, f.acte ? court(f.acte) : ''], ['Facture', true, court(f.date)], ['Payée', !f.reste, '', attentePaiement(f).retard]]);
+const ligneOuverte = f => { const a = attentePaiement(f); return `<button type="button" class="l" data-facture="${h(f.id)}"><span>${h(f.qui)}<small>${h((f.num || '') + (f.detail ? ', ' + f.detail : ''))}</small><small class="${a.retard ? 'u' : ''}">${h(a.t)}</small></span><span class="n">${euros(f.reste)}</span></button>`; };
+const ligneVenteFacturee = f => `<button type="button" class="l suivi" data-facture="${h(f.id)}"><span>${h(f.detail.replace(/^Vente\s+/i, '') || f.qui)}<small>${h(f.qui)}</small></span><span class="n" style="text-align:right">${euros(f.ttc - f.tva)}</span>${etapesFacture(f)}</button>`;
+const parAttente = (a, b) => attentePaiement(b).n - attentePaiement(a).n;
+function ficheOuvertes() {
+  const l = ouvertes().sort(parAttente), t = l.reduce((x, f) => x + f.reste, 0), tard = l.filter(f => attentePaiement(f).retard), autres = l.filter(f => !tard.includes(f));
+  ouvrir('À encaisser', `<div class="somme"><b class="n">${euros(t)}</b><span>à recevoir des clients, TVA comprise</span></div>${tard.length ? `<h2>En retard</h2><div class="liste">${tard.map(ligneOuverte).join('')}</div>` : ''}${autres.length ? `<h2>À venir</h2><div class="liste">${autres.map(ligneOuverte).join('')}</div>` : ''}${l.length ? '' : '<p class="vide">Tout est payé.</p>'}<p class="info">En retard : plus de 7 jours après l'acte pour une vente, plus de 30 jours après la facture pour le reste. Touche une facture pour noter le paiement.</p>`);
+}
 const parDate = (a, b) => (a.acte || '9').localeCompare(b.acte || '9');
 // Potentiel des biens en vente : part IN connue ; la part OUT dépend de qui trouvera l'acquéreur
 function potentiel(l) {
@@ -302,7 +326,7 @@ function ficheAffaire(id, prop) {
   ${choisir('Où en est la vente', 'statut', STATUTS, v.statut)}
   <div class="duo"><label>Prix de vente (€)<input name="prix" inputmode="decimal" value="${v.prix ? virgule(v.prix) : ''}"></label><label>Honoraires HTVA (€)<input name="hono" inputmode="decimal" value="${v.hono ? virgule(v.hono) : ''}" ${id && !prop ? 'data-main="1"' : ''}></label></div>
   ${id ? '' : `<p class="info" style="margin-top:0">Proposé : ${pc(t.hono)} du prix, minimum ${rond(t.mini)}. À vérifier dans la convention.</p>`}
-  <label>Date de l'acte, prévue ou signée<input type="date" name="acte" value="${h(v.acte)}"></label>
+  <div class="duo">${etat.suivi ? `<label>Compromis signé le<input type="date" name="compromis" value="${h(v.compromis || '')}"></label>` : ''}<label>Acte, prévu ou signé<input type="date" name="acte" value="${h(v.acte)}"></label></div>
   <div class="duo">${choisir('Condition de crédit', 'credit', [['', 'À préciser'], ['non', 'Non'], ['oui', 'Oui, en attente'], ['ok', 'Crédit accordé']], v.credit || '')}<label data-credit>Jusqu'au<input type="date" name="creditDate" value="${h(v.creditDate || '')}"></label></div>
   <h2>Bien rentré (IN)</h2>${choisir('Par qui', 'inQui', quiChoix(v.inQui), v.inQui)}
   <div class="duo" data-part="in">${choisir('Le bien vient', 'origine', [['agent', 'de l\'agent'], ['agence', 'de l\'agence']], v.origine || 'agent')}<label>Sa part (%)<input name="inPct" inputmode="decimal" value="${virgule(v.inQui && v.inQui !== 'martin' ? v.inPct : t[v.origine === 'agence' ? 'inAgence' : 'inAgent'])}"></label></div>
@@ -323,6 +347,7 @@ function depuisDrive(x, v) {
   if (x.prix) { r.prix = x.prix; if (!v.hono || x.prix !== v.prix) r.hono = v.hono && v.prix && Math.abs(v.hono / v.prix * 100 - t.hono) > 0.01 ? v.hono : cent(Math.max(x.prix * t.hono / 100, v.hono && v.hono < t.mini ? 0 : t.mini)); }
   if (x.agent && !v.inQui) r.inQui = x.agent;
   if (x.out && !v.outQui) { r.outQui = x.out; r.outPct = t.out; }
+  if (x.type === 'compromis' && x.date) r.compromis = x.date;
   if (x.acte) r.acte = x.acte;
   if (x.credit) { r.credit = x.credit; r.creditDate = x.creditDate || ''; }
   return r;
@@ -398,13 +423,23 @@ function ficheFacture(id) {
   <div class="somme"><b class="n">${euros(f.ttc)}</b><span>${f.credit ? 'Note de crédit' : f.sens === 'vente' ? 'Facture client' : 'Facture'} du ${jour(f.date)}${f.num ? ', n° ' + h(f.num) : ''}${f.detail ? '<br>' + h(f.detail) : ''}</span></div>
   <div class="liste" style="margin-bottom:14px"><div class="l"><span>Hors TVA</span><span class="n">${euros(f.ttc - f.tva)}</span></div><div class="l"><span>TVA<small>${MOTS_TVA[f.etatTva]}</small></span><span class="n">${euros(f.tva)}</span></div></div>
   <p><a class="lien" style="padding:0" target="_blank" rel="noopener" href="https://drive.google.com/file/d/${encodeURIComponent(f.id)}/view">Voir la facture</a></p>
-  ${f.copie ? '' : `${f.sens === 'vente' ? menu('Type', 'type', etat.types, f.type) : menu('Poste', 'poste', etat.postes, f.poste) + `<label class="coche"><input type="checkbox" name="tous"><span>Même poste pour tout « ${h(f.qui)} »</span></label>`}
+  ${f.reste === undefined ? '' : blocPaiement(f)}${f.copie ? '' : `${f.reste === undefined ? '' : `<details ${f.aVerifier.length ? 'open' : ''}><summary>Corriger la facture</summary>`}${f.sens === 'vente' ? menu('Type', 'type', etat.types, f.type) : menu('Poste', 'poste', etat.postes, f.poste) + `<label class="coche"><input type="checkbox" name="tous"><span>Même poste pour tout « ${h(f.qui)} »</span></label>`}
   ${f.indique && Math.abs(f.indique - Math.abs(f.ttc)) > 0.004 ? `<p><button type="button" class="s w" data-remplir="${champ(f.indique)}">Mettre ${euros(f.indique)}, le total lu dans la facture</button></p>` : ''}
   <div class="duo"><label>Total, TVA comprise (€)<input name="ttc" inputmode="decimal" value="${champ(Math.abs(f.ttc))}"></label><label>dont TVA (€)<input name="tva" inputmode="decimal" value="${champ(Math.abs(f.tva))}"></label></div>
   <label>Date de la facture<input type="date" name="date" value="${h(f.date || '')}"></label>
   ${f.ttcNom !== undefined && Math.abs(f.ttcNom - Math.abs(f.ttc)) > 0.004 ? `<p class="info">Total corrigé : le nom du fichier dit ${euros(f.ttcNom)}.</p>` : ''}
-  <button type="button" class="p w" data-corriger="${h(f.id)}">${f.aVerifier.length ? 'C\'est vérifié' : 'Enregistrer'}</button><p class="astuce">Le fichier du Drive ne change pas.</p>`}`);
+  <button type="button" class="p w" data-corriger="${h(f.id)}">${f.aVerifier.length ? 'C\'est vérifié' : 'Enregistrer'}</button><p class="astuce">Le fichier du Drive ne change pas.</p>${f.reste === undefined ? '' : '</details>'}`}`);
+  if (f.reste !== undefined) voirPaiement();
 }
+function blocPaiement(f) {
+  const v = affaireDe(f), choix = !f.reste ? 'oui' : f.recu ? 'partie' : 'non', a = f.reste ? attentePaiement(f) : null;
+  return `<h2>Paiement</h2>${a ? `<p class="${a.retard ? 'alerte' : 'info'}" style="margin-top:0">${f.recu ? 'Reste ' + euros(f.reste) + ' à recevoir. ' : ''}${h(a.t)}.</p>` : ''}
+  <fieldset><legend>Le client a payé</legend><div class="choix">${[['oui', 'Oui'], ['partie', 'En partie'], ['non', 'Non']].map(x => `<label><input type="radio" name="paye" value="${x[0]}" ${x[0] === choix ? 'checked' : ''}><span>${x[1]}</span></label>`).join('')}</div></fieldset>
+  <div class="duo" data-recu><label data-partie>Déjà reçu (€)<input name="recu" inputmode="decimal" value="${choix === 'partie' ? champ(f.recu) : ''}"></label><label>Reçu le<input type="date" name="recuLe" max="${etat.aujourdhui}" value="${h(f.recuLe || '')}"></label></div>
+  ${f.type !== 'Vente' ? '' : v ? `<p><button type="button" class="s w" data-affaire="${h(v.id)}">Dates du compromis et de l'acte</button></p>` : `<div class="duo"><label>Compromis signé le<input type="date" name="compromis" value="${h(f.compromis)}"></label><label>Acte, prévu ou signé<input type="date" name="acte" value="${h(f.acte)}"></label></div>`}
+  <button type="button" class="p w" data-encaisser="${h(f.id)}">Enregistrer</button>`;
+}
+function voirPaiement() { const c = (fiche.querySelector('[name=paye]:checked') || {}).value; fiche.querySelector('[data-recu]').hidden = c === 'non'; fiche.querySelector('[data-partie]').hidden = c !== 'partie'; }
 function ficheDepense(id) {
   const x = id ? etat.depenses.find(y => y.id === id) : { par: etat.payeurs[0], date: etat.aujourdhui, taux: 0 }; if (!x) return;
   const f = id && doublon(x);
@@ -484,8 +519,10 @@ document.addEventListener('click', e => {
   else if ('garderobjectifs' in d) { const c = champs(); agir('reglerObjectifs', { an: anEquipe, agence: c.agence, gens: prefixes(c, 'g_') }, 'Objectifs enregistrés'); }
   else if ('gardequipe' in d) { const c = champs(); agir('reglerEquipe', { taux: c, agents: prefixes(c, 'n_'), nouveau: c.nouveau }, 'Enregistré'); }
   else if ('sens' in d) { sensVu = d.sens; limite = 40; dessiner(); }
-  else if ('avoir' in d) { aVoir = !!d.avoir; limite = 40; dessiner(); }
+  else if ('avoir' in d) { aVoir = d.avoir; limite = 40; dessiner(); }
   else if ('plus' in d) { limite += 40; $('#lignes').innerHTML = lignesFactures(); }
+  else if ('ouvertes' in d) ficheOuvertes();
+  else if (d.encaisser) { const c = champs(); agir('encaisser', { id: d.encaisser, paye: c.paye, recu: c.recu, recuLe: c.recuLe, compromis: c.compromis, acte: c.acte }, 'Paiement enregistré'); }
   else if (d.facture) ficheFacture(d.facture);
   else if (d.depense) ficheDepense(d.depense);
   else if (d.regulier) ficheRegulier(d.regulier);
@@ -523,6 +560,7 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('change', e => {
   if (e.target.id === 'martin') { avecMartin = e.target.checked; range.ecrire('finance_synectics_martin', avecMartin ? 'oui' : 'non'); dessiner(); $('#martin').focus({ preventScroll: true }); return; }
+  if (e.target.name === 'paye') return voirPaiement();
   if ($('#calcul') && e.target.form) { // autre personne ou autre origine : le pourcentage habituel revient, encore modifiable
     const g = e.target.form, y = etat.equipe.taux;
     if (e.target.name === 'inQui' || e.target.name === 'origine') g.inPct.value = virgule(g.origine.value === 'agence' ? y.inAgence : y.inAgent);
