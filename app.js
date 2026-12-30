@@ -294,6 +294,43 @@ function potentiel(l) {
   <div class="l"><span><b>Potentiel agence, au minimum</b><small>Si un collaborateur trouve chaque acquéreur (OUT ${pc(out)})</small></span><span class="n">${rond(hono - part - hono * out / 100)}</span></div></div>
   <p class="info">Hors TVA, si tout se vend au prix affiché. Pas compté dans les totaux du haut.${sans ? ` ${sans} bien${sans > 1 ? 's' : ''} sans prix : pas encore dans le calcul.` : ''}${inconnus ? ' La part de celui qui a rentré les biens « À préciser » n\'est pas déduite.' : ''}</p>`;
 }
+// Estimations : combien deviennent des mandats, et qui relancer. Du formulaire de l'agence, complété par les PDF du Drive.
+let anEstim = '', quiEstim = '';
+const conv = (m, n) => n ? pc(Math.round(m / n * 100)) : '…', aRelancer = x => x.e === 'ouvert' && x.r && x.r <= etat.aujourdhui;
+const parRelance = (a, b) => b.d.localeCompare(a.d), delaiMandat = x => Math.max(0, Math.round((Date.parse(x.md) - Date.parse(x.d)) / 864e5));
+const ligneEstim = x => `<button type="button" class="l" data-estim="${h(x.k)}"><span>${h(x.b || 'Adresse à préciser')}<small>${[x.n, x.a ? prenom(x.a) : 'agent à préciser'].filter(Boolean).map(h).join(', ')}${x.p ? ', ' + rond(x.p) : ''}</small>${x.e === 'mandat' ? `<small class="ok"><b>${x.md ? 'Mandat le ' + jour(x.md) : 'Mandat obtenu'}</b></small>` : x.e === 'perdu' ? `<small>${h(x.ra || 'Sans suite')}</small>` : x.e === 'ouvert' ? `<small class="${aRelancer(x) ? 'u' : ''}">${x.c ? 'Relancé le ' + jour(x.c) : 'Aucune relance notée'}${x.r && !aRelancer(x) ? ', prochaine le ' + jour(x.r) : ''}</small>` : ''}${x.no ? `<small>${h(x.no)}</small>` : ''}</span><span style="text-align:right;white-space:nowrap">${jour(x.d)}</span></button>`;
+function tableEstim(l, titre, cle) {
+  const lignes = cle.map(([id, nom, f]) => { const y = l.filter(f); return [nom, y.length, y.filter(x => x.e === 'mandat').length]; }).filter(x => x[1]);
+  return `<table class="tab"><thead><tr><th>${titre}</th><th>Estimations</th><th>Mandats</th><th>Taux</th></tr></thead><tbody>${lignes.concat([['Total', l.length, l.filter(x => x.e === 'mandat').length]]).map((x, i) => `<tr${i === lignes.length ? ' class="t"' : ''}><td>${h(x[0])}</td><td class="n">${x[1]}</td><td class="n">${x[2]}</td><td class="n">${conv(x[2], x[1])}</td></tr>`).join('')}</tbody></table>`;
+}
+const gensEstim = () => etat.equipe.agents.map(a => [a.id, a.nom, x => x.a === a.id]).concat([['martin', PAS_COMPTE, x => x.a === 'martin'], ['', 'À préciser', x => !x.a]]);
+function blocEstimations() {
+  if (!etat.estimations) return '';
+  const un = (+anCourant() - 1) + etat.aujourdhui.slice(4), l = etat.estimations.filter(x => x.d > un), n = etat.estimations.filter(aRelancer).length;
+  return `<h2>Estimations, 12 derniers mois</h2><div class="liste">${tableEstim(l, 'Agent', gensEstim())}${n ? `<button type="button" class="l" data-estimations="relance"><span><b>À relancer</b><small>Propriétaires sans réponse notée</small></span><span class="n u">${n}</span></button>` : ''}<button type="button" class="l" data-estimations=""><span class="lien" style="padding:0">Voir les estimations</span></button></div>
+  <p class="info">Taux : estimations devenues un mandat. Les plus récentes peuvent encore aboutir.</p>`;
+}
+function ficheEstimations(vue) {
+  const tout = etat.estimations, ans = [...new Set(tout.map(x => x.d.slice(0, 4)))].sort().reverse(); if (vue !== undefined) { anEstim = vue; quiEstim = ''; }
+  const base = tout.filter(x => (!quiEstim || x.a === quiEstim) && (anEstim === 'relance' || x.d.startsWith(anEstim))), md = base.filter(x => x.e === 'mandat' && x.md).map(delaiMandat).sort((a, b) => a - b), gagnes = base.filter(x => x.e === 'mandat'), voir = (t, l, u) => l.length ? `<h2>${t} : ${l.length}</h2><div class="liste">${l.map(ligneEstim).join('')}</div>` : '';
+  const relance = base.filter(aRelancer).sort(parRelance), suite = base.filter(x => x.e === 'ouvert' && !aRelancer(x)).sort((a, b) => (a.r || '9').localeCompare(b.r || '9')), qui = etat.equipe.agents.filter(a => tout.some(x => x.a === a.id)).map(a => [a.id, a.nom.split(' ')[0]]).concat(tout.some(x => x.a === 'martin') ? [['martin', PAS_COMPTE]] : []);
+  const corps = anEstim === 'relance' ? `<div class="somme"><b class="n">${relance.length}</b><span>propriétaires à relancer maintenant</span></div>` : `<div class="somme"><b class="n">${conv(gagnes.length, base.length)}</b><span>${gagnes.length} mandat${gagnes.length > 1 ? 's' : ''} sur ${base.length} estimation${base.length > 1 ? 's' : ''}</span></div>${md.length ? `<p class="info">Délai jusqu'au mandat, quand la date est connue (${md.length}) : ${md.length > 1 ? `la moitié en ${jours(md[Math.floor((md.length - 1) / 2)])} ou moins, le plus long en ${jours(md[md.length - 1])}` : jours(md[0])}.</p>` : ''}${anEstim || quiEstim ? '' : `<div class="liste">${tableEstim(base, 'Année', ans.map(a => [a, a, x => x.d.startsWith(a)]))}</div>`}`;
+  ouvrir('Estimations', `<div class="bascule petit">${[['relance', 'À relancer'], ['', 'Toutes']].concat(ans.slice(0, 2).map(a => [a, a])).map(([v, t]) => `<button type="button" data-anestim="${v}" aria-pressed="${v === anEstim}">${t}</button>`).join('')}</div><div class="bascule petit">${[['', 'Équipe']].concat(qui).map(([v, t]) => `<button type="button" data-quiestim="${v}" aria-pressed="${v === quiEstim}">${h(t)}</button>`).join('')}</div>${corps}
+  ${anEstim === 'relance' ? '' : voir('À relancer maintenant', relance)}${anEstim === 'relance' ? (relance.length ? `<div class="liste">${relance.map(ligneEstim).join('')}</div>` : '<p class="vide">Personne à relancer aujourd\'hui.</p>') : ''}${voir('À relancer plus tard', suite)}${anEstim === 'relance' ? '' : voir('Mandats obtenus', gagnes) + voir('Sans suite', base.filter(x => x.e === 'perdu')) + voir('Plus de 18 mois', base.filter(x => x.e === 'ancien'))}
+  <p class="info">Relances proposées 7 jours, 1, 3, 6, 12 et 18 mois après la visite. Tu peux choisir une autre date dans chaque fiche.</p>`);
+}
+function ficheEstim(k) {
+  const x = etat.estimations.find(y => y.k === k); if (!x) return; const n = depuisJours(x.d);
+  ouvrir(x.b || 'Estimation', `<div class="liste">${[['Visite', jour(x.d) + (n > 0 ? ', il y a ' + (n > 60 ? Math.round(n / 30.4) + ' mois' : jours(n)) : '')], ['Propriétaire', x.n], ['Type', [x.y, x.g].filter(Boolean).join(', ')], ['Prix de présentation', x.p ? rond(x.p) : ''], ['Dernière relance', x.c ? jour(x.c) : 'aucune notée'], ['Mandat', x.md ? jour(x.md) : '']].filter(y => y[1]).map(y => `<div class="l"><span>${y[0]}</span><span style="text-align:right">${h(y[1])}</span></div>`).join('')}</div>
+  ${x.av ? `<p class="alerte">Un mandat du ${jour(x.av)} existe déjà à cette adresse. Autre lot ou même bien ?</p>` : ''}
+  <div class="duo" style="margin-top:14px">${x.t ? `<a class="s w bouton" href="tel:${h(x.t)}">Appeler</a>` : ''}${x.u ? `<a class="s w bouton" href="https://drive.google.com/open?id=${h(x.u)}" target="_blank" rel="noopener">Voir l'estimation</a>` : ''}</div>
+  ${x.e === 'ouvert' || x.e === 'ancien' ? `<p><button type="button" class="p w" data-contact="${h(k)}">Relancé aujourd'hui</button></p>` : ''}
+  <h2>Suivi</h2>${choisir('Où en est-on', 'etat', [['', 'En attente'], ['mandat', 'Mandat obtenu'], ['perdu', 'Sans suite']], x.e === 'mandat' || x.e === 'perdu' ? x.e : '')}
+  <div data-sietat="">${`<label>Prochaine relance<input type="date" name="relance" value="${h(x.r || '')}"></label>`}</div><div data-sietat="perdu">${choisir('Raison', 'raison', [['', 'Pas précisée'], ['Vend avec une autre agence', 'Vend avec une autre agence'], ['Vend seul', 'Vend seul'], ['Ne vend plus', 'Ne vend plus'], ['Pas d\'accord sur le prix', 'Pas d\'accord sur le prix'], ['Pas de réponse', 'Pas de réponse']], x.ra || '')}</div>
+  ${x.a ? '' : choisir('Agent', 'agent', [['', 'À préciser']].concat(etat.equipe.agents.map(a => [a.id, a.nom]), [['martin', PAS_COMPTE]]), '')}
+  <label>Remarque<input name="note" value="${h(x.no)}" maxlength="300" autocomplete="off"></label><button type="button" class="p w" data-garderestim="${h(k)}">Enregistrer</button>`); siEtat();
+}
+const siEtat = () => { const e = fiche.querySelector('[name=etat]'); if (e) fiche.querySelectorAll('[data-sietat]').forEach(x => { x.hidden = x.dataset.sietat !== e.value; }); };
 // Conventions de vente signées (mandats), d'après les noms de fichiers du Drive. Celles de Martin comptent aussi.
 const mandatDe = v => (etat.mandats || []).find(x => x.v === v.id);
 const ligneMandat = x => `<div class="l"><span>${h(x.b)}<small>${x.a ? h(nomAgent(x.a)) : 'Agent à préciser'}${x.r ? ', bien retiré' : ''}</small>${x.ok ? '' : '<small class="u">Le nom du fichier ne dit pas « signée »</small>'}</span><span style="text-align:right;white-space:nowrap">${x.d ? jour(x.d) : '<small class="u">Date à préciser</small>'}</span></div>`;
@@ -321,7 +358,7 @@ function vueEquipe() {
   return `${props.length ? `<h2>Nouveau dans le Drive</h2><div class="liste">${props.map(ligneProposition).join('')}</div>` : ''}<div class="cols"><section><div class="somme"><b class="n">${euros(total)}</b><span>de commissions à venir pour l'équipe, hors TVA</span></div>
   <div class="duoch"><div><span>Honoraires en cours</span><b class="n">${euros(hono)}</b></div><div><span>Reste à l'agence</span><b class="n">${euros(hono - total)}</b></div></div>
   <h2>Collaborateurs</h2><div class="liste">${gens.map(a => { const x = parts.filter(y => y.qui === a.id); return `<button class="l" data-agent="${h(a.id)}"><span>${h(a.nom)}<small>${x.length ? new Set(x.map(y => y.v.id)).size + (new Set(x.map(y => y.v.id)).size > 1 ? ' ventes en cours' : ' vente en cours') : 'Rien en cours'}</small></span><span class="n">${euros(somme(x))}</span></button>`; }).join('') || '<p class="vide">Personne pour l\'instant.</p>'}</div>
-  ${blocMandats()}${mois.length ? `<h2>Commissions : quand les payer</h2><div class="liste">${mois.map(([m, v]) => `<div class="l"><span>${m === '0' ? 'Date d\'acte dépassée' : m === '9' ? 'Date d\'acte à fixer' : maj(nomMois(m))}</span><span class="n">${euros(v)}</span></div>`).join('')}</div><p class="info">D'après la date d'acte. La commission est due quand l'agence a été payée.</p>` : ''}</section>
+  ${blocEstimations()}${blocMandats()}${mois.length ? `<h2>Commissions : quand les payer</h2><div class="liste">${mois.map(([m, v]) => `<div class="l"><span>${m === '0' ? 'Date d\'acte dépassée' : m === '9' ? 'Date d\'acte à fixer' : maj(nomMois(m))}</span><span class="n">${euros(v)}</span></div>`).join('')}</div><p class="info">D'après la date d'acte. La commission est due quand l'agence a été payée.</p>` : ''}</section>
   <section><h2>Ventes en cours</h2><div class="liste">${cours.map(ligneAffaire).join('') || '<p class="vide">Aucune vente en cours.</p>'}</div><p class="info">Honoraires hors TVA, puis la part des collaborateurs.</p>
   <p><button class="p w" data-affaire="">Ajouter une vente</button></p>
   ${ech.length ? `<h2>Dates à surveiller</h2><div class="liste">${ech.map(ligneEcheance).join('')}</div>` : ''}
@@ -540,6 +577,12 @@ document.addEventListener('click', e => {
   else if ('plus' in d) { limite += 40; $('#lignes').innerHTML = lignesFactures(); }
   else if ('ouvertes' in d) ficheOuvertes();
   else if ('mandats' in d) ficheMandats();
+  else if ('estimations' in d) ficheEstimations(d.estimations);
+  else if ('anestim' in d) { anEstim = d.anestim; ficheEstimations(); }
+  else if ('quiestim' in d) { quiEstim = d.quiestim; ficheEstimations(); }
+  else if (d.estim) ficheEstim(d.estim);
+  else if (d.contact) agir('suivreEstimation', { id: d.contact, contact: true }, 'Relance notée');
+  else if (d.garderestim) { const c = champs(); agir('suivreEstimation', { id: d.garderestim, etat: c.etat, relance: c.etat ? undefined : c.relance, raison: c.raison, note: c.note, agent: c.agent }, 'Enregistré'); }
   else if (d.encaisser) { const c = champs(); agir('encaisser', { id: d.encaisser, paye: c.paye, recu: c.recu, recuLe: c.recuLe, offre: c.offre, compromis: c.compromis, acte: c.acte }, 'Paiement enregistré'); }
   else if (d.facture) ficheFacture(d.facture);
   else if (d.depense) ficheDepense(d.depense);
@@ -579,6 +622,7 @@ document.addEventListener('input', e => {
 document.addEventListener('change', e => {
   if (e.target.id === 'martin') { avecMartin = e.target.checked; range.ecrire('finance_synectics_martin', avecMartin ? 'oui' : 'non'); dessiner(); $('#martin').focus({ preventScroll: true }); return; }
   if (e.target.name === 'paye') return voirPaiement();
+  if (e.target.name === 'etat') return siEtat();
   if ($('#calcul') && e.target.form) { // autre personne ou autre origine : le pourcentage habituel revient, encore modifiable
     const g = e.target.form, y = etat.equipe.taux;
     if (e.target.name === 'inQui' || e.target.name === 'origine') g.inPct.value = virgule(g.origine.value === 'agence' ? y.inAgence : y.inAgent);
