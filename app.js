@@ -301,14 +301,14 @@ const parRelance = (a, b) => b.d.localeCompare(a.d), delaiMandat = x => Math.max
 const ligneEstim = x => `<button type="button" class="l" data-estim="${h(x.k)}"><span>${h(x.b || 'Adresse à préciser')}<small>${[x.n, x.a ? prenom(x.a) : 'agent à préciser'].filter(Boolean).map(h).join(', ')}${x.p ? ', ' + rond(x.p) : ''}</small>${x.e === 'mandat' ? `<small class="ok"><b>${x.md ? 'Mandat le ' + jour(x.md) : 'Mandat obtenu'}</b></small>` : x.e === 'perdu' ? `<small>${h(x.ra || 'Sans suite')}</small>` : x.e === 'ouvert' ? `<small class="${aRelancer(x) ? 'u' : ''}">${x.c ? 'Relancé le ' + jour(x.c) : 'Aucune relance notée'}${x.r && !aRelancer(x) ? ', prochaine le ' + jour(x.r) : ''}</small>` : ''}${x.no ? `<small>${h(x.no)}</small>` : ''}</span><span style="text-align:right;white-space:nowrap">${jour(x.d)}</span></button>`;
 function tableEstim(l, titre, cle) {
   const lignes = cle.map(([id, nom, f]) => { const y = l.filter(f); return [nom, y.length, y.filter(x => x.e === 'mandat').length]; }).filter(x => x[1]);
-  return `<table class="tab"><thead><tr><th>${titre}</th><th>Estimations</th><th>Mandats</th><th>Taux</th></tr></thead><tbody>${lignes.concat([['Total', l.length, l.filter(x => x.e === 'mandat').length]]).map((x, i) => `<tr${i === lignes.length ? ' class="t"' : ''}><td>${h(x[0])}</td><td class="n">${x[1]}</td><td class="n">${x[2]}</td><td class="n">${conv(x[2], x[1])}</td></tr>`).join('')}</tbody></table>`;
+  return `<table class="tab"><thead><tr><th>${titre}</th><th>Estimations</th><th>Dont signées</th><th>Taux</th></tr></thead><tbody>${lignes.concat([['Total', l.length, l.filter(x => x.e === 'mandat').length]]).map((x, i) => `<tr${i === lignes.length ? ' class="t"' : ''}><td>${h(x[0])}</td><td class="n">${x[1]}</td><td class="n">${x[2]}</td><td class="n">${conv(x[2], x[1])}</td></tr>`).join('')}</tbody></table>`;
 }
 const gensEstim = () => etat.equipe.agents.map(a => [a.id, a.nom, x => x.a === a.id]).concat([['martin', PAS_COMPTE, x => x.a === 'martin'], ['', 'À préciser', x => !x.a]]);
 function blocEstimations() {
   if (!etat.estimations) return '';
   const un = (+anCourant() - 1) + etat.aujourdhui.slice(4), l = etat.estimations.filter(x => x.d > un), n = etat.estimations.filter(aRelancer).length;
   return `<h2>Estimations, 12 derniers mois</h2><div class="liste">${tableEstim(l, 'Agent', gensEstim())}${n ? `<button type="button" class="l" data-estimations="relance"><span><b>À relancer</b><small>Propriétaires sans réponse notée</small></span><span class="n u">${n}</span></button>` : ''}<button type="button" class="l" data-estimations=""><span class="lien" style="padding:0">Voir les estimations</span></button></div>
-  <p class="info">Taux : estimations devenues un mandat. Les plus récentes peuvent encore aboutir.</p>`;
+  <p class="info">Dont signées : estimations devenues un mandat. Un mandat sans estimation retrouvée n'est pas compté ici ; tous les mandats sont dans le tableau suivant.</p>`;
 }
 function ficheEstimations(vue) {
   const tout = etat.estimations, ans = [...new Set(tout.map(x => x.d.slice(0, 4)))].sort().reverse(); if (vue !== undefined) { anEstim = vue; quiEstim = ''; }
