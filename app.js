@@ -329,10 +329,17 @@ const siEtat = () => { const e = fiche.querySelector('[name=etat]'); if (e) fich
 // Conventions de vente signées (mandats), d'après les noms de fichiers du Drive. Celles de Martin comptent aussi.
 const mandatDe = v => (etat.mandats || []).find(x => x.v === v.id);
 const ligneMandat = x => `<div class="l"><span>${h(x.b)}<small>${x.a ? h(nomAgent(x.a)) + (x.ai ? ' (d\'après l\'estimation)' : '') : 'Agent à préciser'}${x.r ? ', bien retiré' : ''}</small></span><span style="text-align:right;white-space:nowrap">${x.d ? jour(x.d) : '<small class="u">Date à préciser</small>'}</span></div>`;
+// Onglets : l'année, puis l'agent avec son nombre de mandats
+let anMandats = null, quiMandats = '*';
 function ficheMandats() {
-  const sans = etat.mandats.filter(x => !x.d), mois = [...new Set(etat.mandats.filter(x => x.d).map(x => x.d.slice(0, 7)))], an = etat.mandats.some(x => x.d.startsWith(anCourant())) ? anCourant() : String(+anCourant() - 1), t = douze(an).map(m => etat.mandats.filter(x => x.d.startsWith(m)).length), max = Math.max(...t, 1);
-  ouvrir('Mandats signés', `<div class="somme"><b class="n">${t.reduce((a, b) => a + b, 0)}</b><span>conventions de vente signées en ${an}</span></div><div class="barres p12" role="img" aria-label="${t.map((v, i) => MOIS[i] + ' ' + v).join(', ')}">${t.map((v, i) => `<div>${v || ''}<i style="height:${v / max * 66}px"></i>${MOIS[i].charAt(0).toUpperCase()}</div>`).join('')}</div>
-  ${sans.length ? `<h2>Date à préciser</h2><div class="liste">${sans.map(ligneMandat).join('')}</div>` : ''}${mois.map(m => { const l = etat.mandats.filter(x => x.d.startsWith(m)); return `<h2>${maj(nomMois(m))} : ${l.length}</h2><div class="liste">${l.map(ligneMandat).join('')}</div>`; }).join('')}<p class="info">La date et l'agent viennent du nom du fichier.</p>`);
+  const tous = etat.mandats.filter(x => x.d), sans = etat.mandats.filter(x => !x.d), ans = [...new Set(tous.map(x => x.d.slice(0, 4)))].sort().reverse(); if (!ans.includes(anMandats)) anMandats = ans[0] || anCourant();
+  const l = tous.filter(x => x.d.startsWith(anMandats)), de = id => id === '*' ? l : l.filter(x => (x.a || '') === id);
+  const gens = [['*', 'Tous']].concat(etat.equipe.agents.filter(a => !a.parti || de(a.id).length).map(a => [a.id, a.nom.split(' ')[0]]), [['martin', PAS_COMPTE]], de('').length ? [['', 'À préciser']] : []); if (!gens.some(x => x[0] === quiMandats)) quiMandats = '*';
+  const v = de(quiMandats), t = douze(anMandats).map(m => v.filter(x => x.d.startsWith(m)).length), max = Math.max(...douze(anMandats).map(m => l.filter(x => x.d.startsWith(m)).length), 1), mois = [...new Set(v.map(x => x.d.slice(0, 7)))].sort().reverse();
+  ouvrir('Mandats signés', `<div class="bascule petit">${ans.map(a => `<button type="button" data-anmandats="${a}" aria-pressed="${a === anMandats}">${a}</button>`).join('')}</div>
+  <div class="bascule compte">${gens.map(([id, nom]) => `<button type="button" data-quimandats="${h(id)}" aria-pressed="${id === quiMandats}"><b class="n">${de(id).length}</b>${h(nom)}</button>`).join('')}</div>
+  <div class="barres p12" role="img" aria-label="${t.map((n, i) => MOIS[i] + ' ' + n).join(', ')}">${t.map((n, i) => `<div>${n || ''}<i style="height:${n / max * 66}px"></i>${MOIS[i].charAt(0).toUpperCase()}</div>`).join('')}</div>
+  ${sans.length && quiMandats === '*' ? `<h2>Date à préciser</h2><div class="liste">${sans.map(ligneMandat).join('')}</div>` : ''}${mois.map(m => { const y = v.filter(x => x.d.startsWith(m)); return `<h2>${maj(nomMois(m))} : ${y.length}</h2><div class="liste">${y.map(ligneMandat).join('')}</div>`; }).join('') || '<p class="vide">Aucun mandat signé cette année-là.</p>'}<p class="info">Conventions de vente signées. La date et l'agent viennent du nom du fichier.</p>`);
 }
 // Tout ce qui demande une action, le plus pressé en premier. Chaque ligne ouvre la fiche concernée.
 function aFaire() {
@@ -626,7 +633,9 @@ document.addEventListener('click', e => {
   else if ('avoir' in d) { aVoir = d.avoir; limite = 40; dessiner(); }
   else if ('plus' in d) { limite += 40; $('#lignes').innerHTML = lignesFactures(); }
   else if ('ouvertes' in d) ficheOuvertes();
-  else if ('mandats' in d) ficheMandats();
+  else if ('mandats' in d) { anMandats = null; quiMandats = '*'; ficheMandats(); }
+  else if ('anmandats' in d) { anMandats = d.anmandats; ficheMandats(); }
+  else if ('quimandats' in d) { quiMandats = d.quimandats; ficheMandats(); }
   else if ('estimations' in d) ficheEstimations(d.estimations);
   else if ('anestim' in d) { anEstim = d.anestim; ficheEstimations(); }
   else if ('quiestim' in d) { quiEstim = d.quiestim; ficheEstimations(); }
