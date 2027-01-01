@@ -19,7 +19,7 @@ function envelopper_(nom, apres) {
   const orig = window[nom]; if (typeof orig !== 'function') return;
   window[nom] = function () { const r = orig.apply(this, arguments); try { return apres(r, arguments); } catch (e) { console.warn('objectifs.js, ' + nom + ' : ' + e.message); return r; } };
 }
-envelopper_('vueEquipe', html => {
+envelopper_('vueObjectifs', html => {
   if (typeof html !== 'string' || !etat.equipe) return html;
   const e = etat.equipe, o = (e.objectifs || {})[anEquipe] || {}, but = (etat.objectifs || {})[anEquipe] || 0;
   const ids = e.agents.filter(x => !x.parti).map(x => x.id).concat(['martin']); let i = 0;
