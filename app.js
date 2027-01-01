@@ -252,7 +252,9 @@ const motCredit = v => v.credit === 'refus' ? 'Crédit refusé, avec condition d
 const deAgence = v => v.inQui && v.inQui !== 'martin' && v.origine === 'agence';
 const quiFait = v => v.inQui === v.outQui && v.inQui ? `${prenom(v.inQui)}, bien${deAgence(v) ? ' de l\'agence' : ''} et acquéreur` : `Bien${deAgence(v) ? ' de l\'agence' : ''} : ${v.inQui ? prenom(v.inQui) : '?'}, acquéreur : ${v.outQui ? prenom(v.outQui) : '?'}`;
 const ligneAffaire = v => `<button type="button" class="l suivi" data-affaire="${h(v.id)}"><span>${h(v.bien)}<small>${STATUTS.find(x => x[0] === v.statut)[1]}${v.acte ? etat.suivi ? '' : ', acte le ' + jour(v.acte) : enCours(v) ? ', date d\'acte à fixer' : ''}</small>${enCours(v) && !v.outQui && !v.inQui ? '' : `<small>${h(quiFait(v))}</small>`}${enCours(v) && v.facture ? `<small class="ok"><b>Facturé${v.factureNum ? ' : ' + h(v.factureNum) : ''}${v.reste === 0 ? ', payé : commission à verser' : ''}</b></small>` : aFacturer(v) ? '<small class="u">À facturer</small>' : ''}${retard(v) ? '<small class="u">Date d\'acte dépassée</small>' : ''}${creditRetard(v) ? '<small class="u">Crédit : date dépassée, accordé ou refusé ?</small>' : ''}${creditRefuse(v) ? `<small class="u">${motCredit(v)}</small>` : ''}${enCours(v) && manque(v).length ? `<small class="u">À préciser : ${manque(v).join(', ')}</small>` : ''}</span><span class="n" style="text-align:right">${euros(v.hono)}<small style="font-weight:400">dont ${euros(partsDe(v).reduce((t, x) => t + x.montant, 0))}</small></span>${etat.suivi && v.statut !== 'vente' ? etapesAffaire(v) : ''}</button>`;
-const ligneBien = v => `<button type="button" class="l" data-affaire="${h(v.id)}"><span>${h(v.bien)}<small>${v.prix ? rond(v.prix) : 'Prix à préciser'}${v.inQui ? ', rentré par ' + h(prenom(v.inQui)) + (v.inQui === 'martin' ? '' : ' (' + pc(v.inPct) + ')') : ''}</small>${v.mandat ? `<small>Mandat signé le ${jour(v.mandat)}</small>` : '<small class="u">Pas de convention signée dans le Drive</small>'}${deAgence(v) ? '<small class="ok"><b>Bien de l\'agence</b></small>' : ''}${manque(v).length ? `<small class="u">À préciser : ${manque(v).join(', ')}</small>` : ''}</span><span class="n">${v.hono ? rond(v.hono) : '?'}</span></button>`;
+// Celui qui s'occupe des visites : sans autre choix, celui qui a rentré le bien
+const suiviPar = v => v.suivi || v.inQui || '';
+const ligneBien = v => `<button type="button" class="l" data-affaire="${h(v.id)}"><span>${h(v.bien)}<small>${v.prix ? rond(v.prix) : 'Prix à préciser'}${v.inQui ? ', rentré par ' + h(prenom(v.inQui)) + (v.inQui === 'martin' ? '' : ' (' + pc(v.inPct) + ')') : ''}</small>${v.suivi && v.suivi !== v.inQui ? `<small><b>Visites : ${h(prenom(v.suivi))}</b></small>` : ''}${v.mandat ? `<small>Mandat signé le ${jour(v.mandat)}</small>` : '<small class="u">Pas de convention signée dans le Drive</small>'}${deAgence(v) ? '<small class="ok"><b>Bien de l\'agence</b></small>' : ''}${manque(v).length ? `<small class="u">À préciser : ${manque(v).join(', ')}</small>` : ''}</span><span class="n">${v.hono ? rond(v.hono) : '?'}</span></button>`;
 const NOUVEAU = { dossier: 'Nouveau dossier en vente', offre: 'Offre signée', compromis: 'Compromis signé' };
 const ligneProposition = x => `<button type="button" class="l" data-proposition="${h(x.id)}"><span>${h(x.vente ? etat.affaires.find(v => v.id === x.vente).bien : x.bien)}<small>${NOUVEAU[x.type]}${x.date ? ' du ' + jour(x.date) : ''}${x.prix ? ', ' + rond(x.prix) : ''}</small></span><span class="lien">Vérifier</span></button>`;
 // Dates à surveiller, la plus proche en premier
@@ -352,7 +354,7 @@ function aFaire() {
     if (creditRetard(v)) x(1, vente(v), v.bien, 'Crédit : date dépassée, accordé ou refusé ?', 1); else if (v.credit === 'oui' && !v.creditDate) x(5, vente(v), v.bien, 'Date de la condition de crédit à fixer');
     if (v.offre && !v.compromis && v.statut === 'offre' && depuisJours(v.offre) > 60) x(2, vente(v), v.bien, `Offre signée il y a ${jours(depuisJours(v.offre))}, pas de compromis`, 1);
   });
-  l.filter(v => v.statut === 'vente' && !v.mandat).forEach(v => x(2, vente(v), v.bien, 'Convention de vente à faire signer' + (v.inQui ? ' (' + prenom(v.inQui) + ')' : ''), 1));
+  l.filter(v => v.statut === 'vente' && !v.mandat).forEach(v => x(2, vente(v), v.bien, 'Convention de vente à faire signer' + (suiviPar(v) ? ' (' + prenom(suiviPar(v)) + ')' : ''), 1));
   l.filter(v => enCours(v) && aFacturer(v)).forEach(v => x(3, vente(v), v.bien, 'Facture à préparer', 1));
   (etat.propositions || []).forEach(y => x(3, `data-proposition="${h(y.id)}"`, y.vente ? l.find(v => v.id === y.vente).bien : y.bien, `${NOUVEAU[y.type]}${y.date ? ' du ' + jour(y.date) : ''}${y.prix ? ', ' + rond(y.prix) : ''} : à vérifier`));
   const e = (etat.estimations || []).filter(aRelancer).length; if (e) x(4, 'data-estimations="relance"', `Relancer ${e} propriétaire${nb(e)}`, 'Estimations sans réponse notée');
@@ -408,6 +410,12 @@ function vueObjectifs() {
   <p><button type="button" class="s w" data-objectifs>Fixer les objectifs</button></p>`;
 }
 const ficheVoirObjectifs = () => ouvrir('Objectifs', vueObjectifs());
+// Biens en vente, par personne qui s'occupe des visites
+let quiBiens = '*';
+function ongletsBiens(l) {
+  const n = id => l.filter(v => suiviPar(v) === id).length, gens = [['*', 'Tous', l.length]].concat(etat.equipe.agents.filter(a => !a.parti || n(a.id)).map(a => [a.id, a.nom.split(' ')[0], n(a.id)]), [['martin', PAS_COMPTE, n('martin')]], n('') ? [['', 'À préciser', n('')]] : []); if (!gens.some(x => x[0] === quiBiens)) quiBiens = '*';
+  return `<div class="bascule compte">${gens.map(x => `<button type="button" data-quibiens="${h(x[0])}" aria-pressed="${x[0] === quiBiens}"><b class="n">${x[2]}</b>${h(x[1])}</button>`).join('')}</div>`;
+}
 function vueEquipe() {
   if (!etat.equipe) return '<p class="vide">L\'équipe arrive avec la prochaine mise à jour.</p>';
   if (!anEquipe) anEquipe = anProche();
@@ -422,7 +430,7 @@ function vueEquipe() {
   <section>${blocTrimestres()}
   ${ech.length ? `<h2>Dates à surveiller</h2><div class="liste">${ech.map(ligneEcheance).join('')}</div>` : ''}
   <h2>Voir aussi</h2><div class="liste">${etat.estimations ? voir('data-estimations=""', 'Estimations', 'Taux de conversion, délais, relances', estim.length) : ''}${etat.mandats ? voir('data-mandats', 'Mandats signés', 'Par mois, avec la date') : ''}${voir('data-commissions', 'Commissions à payer', 'Mois par mois', euros(total))}${voir('data-voirobjectifs', 'Objectifs ' + anEquipe, but ? 'Agence et chacun' : 'À fixer', but ? rond(but) : '')}${voir('data-reglequipe', 'Collaborateurs et pourcentages', '')}</div></section>
-  ${aVendre.length ? `<section class="tout">${potentiel(aVendre)}<h2>Biens en vente : ${aVendre.length}</h2><div class="liste biens">${aVendre.map(ligneBien).join('')}</div><p class="info">Sans mention, le bien vient du collaborateur. Touche un bien pour indiquer qu'il vient de l'agence. À droite : honoraires possibles, hors TVA.</p></section>` : ''}</div>`;
+  ${aVendre.length ? `<section class="tout">${potentiel(aVendre)}<h2>Biens en vente : qui s'en occupe</h2>${ongletsBiens(aVendre)}<div class="liste biens">${aVendre.filter(v => quiBiens === '*' || suiviPar(v) === quiBiens).map(ligneBien).join('')}</div><p class="info">Sans mention, le bien vient du collaborateur. Touche un bien pour indiquer qu'il vient de l'agence. À droite : honoraires possibles, hors TVA.</p></section>` : ''}</div>`;
 }
 const quiChoix = v => [['', 'Pas encore connu'], ['martin', PAS_COMPTE + ' (pas compté)']].concat(etat.equipe.agents.filter(a => !a.parti || a.id === v).map(a => [a.id, a.nom]));
 const choisir = (t, n, l, v) => `<label>${t}<select name="${n}">${l.map(([c, y]) => `<option value="${h(c)}" ${c === v ? 'selected' : ''}>${h(y)}</option>`).join('')}</select></label>`;
@@ -436,6 +444,7 @@ function ficheAffaire(id, prop) {
   ${id ? '' : `<p class="info" style="margin-top:0">Proposé : ${pc(t.hono)} du prix, minimum ${rond(t.mini)}. À vérifier dans la convention.</p>`}
   ${etat.suivi ? `<label>Mandat (convention de vente) signé le<input type="date" name="mandat" max="${etat.aujourdhui}" value="${h(v.mandat || '')}"></label><label>Offre signée des deux côtés le<input type="date" name="offre" value="${h(v.offre || '')}"></label>` : ''}<div class="duo">${etat.suivi ? `<label>Compromis signé le<input type="date" name="compromis" value="${h(v.compromis || '')}"></label>` : ''}<label>Acte, prévu ou signé<input type="date" name="acte" value="${h(v.acte)}"></label></div>
   <div class="duo">${choisir('Condition de crédit', 'credit', [['', 'À préciser'], ['non', 'Non'], ['oui', 'Oui, en attente'], ['ok', 'Crédit accordé'], ['refus', 'Crédit refusé'], ['nonrefus', 'Non, mais crédit refusé']], v.credit || '')}<label data-credit>Jusqu'au<input type="date" name="creditDate" value="${h(v.creditDate || '')}"></label></div><p class="info" data-refus style="margin-top:0">Si la vente tombe, choisis « Annulée » plus haut : ses honoraires et ses commissions ne comptent plus. Si l'agence doit être payée quand même, laisse-la en cours jusqu'au paiement.</p>
+  ${choisir('Qui s\'occupe des visites', 'suivi', [['', 'Celui qui a rentré le bien'], ['martin', PAS_COMPTE]].concat(etat.equipe.agents.filter(a => !a.parti || a.id === v.suivi).map(a => [a.id, a.nom])), v.suivi || '')}<p class="info" style="margin-top:0">Ne change pas les commissions.</p>
   <h2>Bien rentré (IN)</h2>${choisir('Par qui', 'inQui', quiChoix(v.inQui), v.inQui)}
   <div class="duo" data-part="in">${choisir('Le bien vient', 'origine', [['agent', 'de l\'agent'], ['agence', 'de l\'agence']], v.origine || 'agent')}<label>Sa part (%)<input name="inPct" inputmode="decimal" value="${virgule(v.inQui && v.inQui !== 'martin' ? v.inPct : t[v.origine === 'agence' ? 'inAgence' : 'inAgent'])}"></label></div>
   <h2>Acquéreur trouvé (OUT)</h2>${choisir('Par qui', 'outQui', quiChoix(v.outQui), v.outQui)}
@@ -467,11 +476,11 @@ function calculAffaire() {
   $('#calcul').innerHTML = p.map(x => `<div class="l"><span>${h(nomAgent(x.qui))}<small>${x.role === 'in' ? 'Bien rentré' : 'Acquéreur trouvé'}, ${pc(x.pct)}</small></span><span class="n">${euros(x.montant)}</span></div>`).join('') + `<div class="l"><span>Reste à l'agence</span><span class="n">${euros(v.hono - somme(p))}</span></div>`;
 }
 function ficheAgent(id) {
-  const l = etat.affaires.filter(v => v.statut !== 'annule').sort(parDate).flatMap(partsDe).filter(x => x.qui === id), nom = nomAgent(id), cours = l.filter(x => enCours(x.v)), finis = l.filter(x => x.v.statut === 'fini'), biens = etat.affaires.filter(v => v.statut === 'vente' && v.inQui === id), an = anCourant();
+  const l = etat.affaires.filter(v => v.statut !== 'annule').sort(parDate).flatMap(partsDe).filter(x => x.qui === id), nom = nomAgent(id), cours = l.filter(x => enCours(x.v)), finis = l.filter(x => x.v.statut === 'fini'), biens = etat.affaires.filter(v => v.statut === 'vente' && v.inQui === id), an = anCourant(), confies = etat.affaires.filter(v => v.statut === 'vente' && v.inQui !== id && suiviPar(v) === id);
   const f = couts(true).filter(x => x.f && x.poste === COMMISSIONS && x.qui === nom && x.date.startsWith(an)).sort((a, b) => b.date.localeCompare(a.date));
   const lignes = x => x.map(y => `<button type="button" class="l" data-affaire="${h(y.v.id)}"><span>${h(y.v.bien)}<small>${y.role === 'in' ? 'Bien rentré' : 'Acquéreur trouvé'}, ${pc(y.pct)} de ${euros(y.v.hono)}</small><small>${y.v.acte ? 'Acte : ' + jour(y.v.acte) : 'Date d\'acte à fixer'}</small></span><span class="n">${euros(y.montant)}</span></button>`).join('');
   ouvrir(nom, `<div class="somme"><b class="n">${euros(somme(cours))}</b><span>de commissions à venir, hors TVA</span></div><div class="liste">${lignes(cours) || '<p class="vide">Rien en cours.</p>'}</div>
-  ${biens.length ? `<h2>Ses biens en vente : ${rond(biens.reduce((t, v) => t + v.hono * v.inPct / 100, 0))} possibles (IN)</h2><div class="liste">${biens.map(ligneBien).join('')}</div>` : ''}${finis.length ? `<h2>Commissions payées</h2><div class="liste">${lignes(finis)}</div>` : ''}
+  ${biens.length ? `<h2>Ses biens en vente : ${rond(biens.reduce((t, v) => t + v.hono * v.inPct / 100, 0))} possibles (IN)</h2><div class="liste">${biens.map(ligneBien).join('')}</div>` : ''}${confies.length ? `<h2>Visites pour un autre : ${confies.length}</h2><div class="liste">${confies.map(ligneBien).join('')}</div>` : ''}${finis.length ? `<h2>Commissions payées</h2><div class="liste">${lignes(finis)}</div>` : ''}
   <h2>Ses factures de ${an} : ${euros(somme(f))} hors TVA</h2><div class="liste">${f.map(x => ligneMontant(x, x.detail || x.qui, jour(x.date))).join('') || '<p class="vide">Aucune facture cette année.</p>'}</div>`);
 }
 function ficheObjectifs() {
@@ -636,6 +645,7 @@ document.addEventListener('click', e => {
   else if ('ouvertes' in d) ficheOuvertes();
   else if ('mandats' in d) { anMandats = null; quiMandats = '*'; ficheMandats(); }
   else if ('anmandats' in d) { anMandats = d.anmandats; ficheMandats(); }
+  else if ('quibiens' in d) { quiBiens = d.quibiens; dessiner(); }
   else if ('quimandats' in d) { quiMandats = d.quimandats; ficheMandats(); }
   else if ('estimations' in d) ficheEstimations(d.estimations);
   else if ('anestim' in d) { anEstim = d.anestim; ficheEstimations(); }
